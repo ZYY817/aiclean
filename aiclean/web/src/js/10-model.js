@@ -21,6 +21,7 @@ function kindOf(it) {
   if (it.state === 'migrated') return 'moved';
   if (it.state === 'locked') return 'lock';
   if (it.special) return 'rev';              // 回收站/休眠/更新缓存：只许逐项确认，不进一键清理
+  if (it.heuristic) return 'rev';            // 深度扫描/按名字发现的启发项：全部待确认，不进一键清理（与后端 autoClean 口径一致）
   if (it.action === 'clean') return needsPrune(it) ? 'rev' : 'clean';
   if (it.action === 'migrate') return 'mig';
   return 'rev';
@@ -135,6 +136,7 @@ window.__aicAutoDone = () => {
 /* 完整扫描。后端异步执行，窗口全程不卡；进度经 __aicProg 实时回来 */
 async function doScan() {
   if (ST.phase === 'scanning') return;
+  if (ST.op) return toast('有操作正在进行，请稍候');
   ST.phase = 'scanning'; ST.error = ''; ST.stale = false;
   await loadState();
   refreshChrome(); RENDER[ST.page] && RENDER[ST.page]();

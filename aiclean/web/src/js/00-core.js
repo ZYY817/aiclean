@@ -48,8 +48,8 @@ window.__aicDone = (id, payload) => {
 /* 各桥调用的超时：默认 90s；长操作（扫描/迁移/删除大目录/大文件猎取）给 10 分钟。
    有进度回调的操作按"闲置超时"算——__aicProg 每次推送都把计时归零，
    几十 GB 的迁移不会因为总时长超限被误杀；只有后端真挂死（没进度也没结果）才超时。 */
-const GO_TIMEOUTS = { scanItems: 600000, findBigFiles: 600000, migrateItem: 600000, rollbackMigration: 600000, autoCleanNow: 600000, deleteItem: 600000, pruneItem: 600000, finishMigration: 600000, restoreItem: 300000, purgeItem: 300000 };
-const PROG_OPS = { scanItems: 1, migrateItem: 1, findBigFiles: 1, rollbackMigration: 1, deleteItem: 1, pruneItem: 1, finishMigration: 1 };
+const GO_TIMEOUTS = { scanItems: 600000, findBigFiles: 600000, findDupFiles: 600000, deepScanNow: 600000, migrateItem: 600000, rollbackMigration: 600000, autoCleanNow: 600000, deleteItem: 600000, pruneItem: 600000, finishMigration: 600000, restoreItem: 300000, purgeItem: 300000 };
+const PROG_OPS = { scanItems: 1, migrateItem: 1, findBigFiles: 1, findDupFiles: 1, deepScanNow: 1, rollbackMigration: 1, deleteItem: 1, pruneItem: 1, finishMigration: 1 };
 async function go(name, ...args) {
   if (typeof window[name] !== 'function') return { ok: false, error: '后端接口不可用：' + name };
   try {

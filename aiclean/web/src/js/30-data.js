@@ -137,8 +137,8 @@ function drawBatch() {
   if (!sel.length) return;
   b.innerHTML = `<span>已选 <b class="n">${sel.length}</b> 项，共 <b class="n">${fmt(sum(sel, x => x.size))}</b></span><span class="sp"></span>
     <button class="btn" data-a="none">取消选择</button>
-    ${m.length ? `<button class="btn" data-a="bm"${ST.pinnedMissing ? ' disabled title="数据目录所在盘未连接，暂不可迁移"' : ''}>迁移 ${m.length} 项</button>` : ''}
-    ${q.length ? `<button class="btn pri" data-a="bq">清理 ${q.length} 项</button>` : ''}`;
+    ${m.length ? `<button class="btn" data-a="bm"${ST.pinnedMissing ? ' disabled title="数据目录所在盘未连接，暂不可迁移"' : ''}>迁移 ${m.length} 项 · ${fmt(sum(m, x => x.size))}</button>` : ''}
+    ${q.length ? `<button class="btn pri" data-a="bq">清理 ${q.length} 项 · ${fmt(sum(q, x => x.size))}</button>` : ''}`;
 }
 
 async function onDataClick(e) {
@@ -410,22 +410,35 @@ async function migrateFlowInner(list) {
   });
 }
 
+/* ---------- 长扫描弹窗：说明 + 已用时计时 + 取消按钮 ----------
+   遍历类操作可能跑一两分钟——给个计时证明没卡死，也给用户随时收手的退路。
+   取消走后端 cancelScan：已扫到的部分照常返回（cancelled 标记）。 */
+function scanDlg(title, sub) {
+  const d = Dlg.open(`<h3>${esc(title)}</h3><div class="sub">${sub}<br><span class="n" id="sd-el" style="color:var(--ink2)"></span></div><div class="body"></div>
+    <div class="foot"><button class="btn" data-x>取消扫描</button></div>`, { onEsc() {} });
+  const t0 = Date.now(), el = $('#sd-el', d);
+  const tick = setInterval(() => { el.textContent = `已用时 ${Math.max(1, Math.round((Date.now() - t0) / 1000))} 秒`; }, 1000);
+  $('[data-x]', d).onclick = () => { go('cancelScan'); el.textContent = '正在取消，收回已扫到的部分…'; };
+  return { done() { clearInterval(tick); } };
+}
+const cancelledNote = r => r && r.cancelled ? '（已取消，只显示扫到的部分）' : '';
+
 /* ---------- 大文件猎手：扫用户目录下 ≥300MB 的散文件（规则之外的大头） ---------- */
 async function runFindBig() {
   if (ST.op) return toast('有操作正在进行，请稍候');
   ST.op = 'big';
   let r;
   try {
-    const d = Dlg.open(`<h3>大文件猎手</h3><div class="sub">正在遍历用户目录，找单个 ≥300MB 的文件…<br>跳过了系统目录、OneDrive 云文件和已迁移数据。</div><div class="body"></div><div class="foot"></div>`, { onEsc() {} });
+    const sd = scanDlg('大文件猎手', '正在遍历用户目录，找单个 ≥300MB 的文件…<br>跳过了系统目录、OneDrive 云文件和已迁移数据。');
     Dlg.locked = true;
-    try { r = await go('findBigFiles'); } finally { Dlg.locked = false; Dlg.close(); }
+    try { r = await go('findBigFiles'); } finally { sd.done(); Dlg.locked = false; Dlg.close(); }
   } finally { ST.op = null; }
   if (!r || !Array.isArray(r.items)) { toast('查找失败：' + humanErr(r && r.error)); return; }
   ST.bigfiles = r.items.filter(x => x && x.path);
   if (ST.bigfiles.length) Data.filter = 'big';
   RENDER[ST.page] && RENDER[ST.page]();
   const dupN = ST.bigfiles.filter(x => x.dup).length;
-  toast(ST.bigfiles.length ? `找到 ${ST.bigfiles.length} 个超大文件，共 ${fmt(sum(ST.bigfiles, x => x.size))}${dupN ? `，其中 ${dupN} 个疑似重复` : ''}` : '没有发现 ≥300MB 的散落大文件');
+  toast(ST.bigfiles.length ? `找到 ${ST.bigfiles.length} 个超大文件，共 ${fmt(sum(ST.bigfiles, x => x.size))}${dupN ? `，其中 ${dupN} 个疑似重复` : ''}${cancelledNote(r)}` : '没有发现 ≥300MB 的散落大文件');
 }
 
 /* ---------- 深度扫描：规则之外的全盘噪声（空文件夹/垃圾文件/失效快捷方式/卸载残留） ---------- */
@@ -434,15 +447,16 @@ async function runDeepScan() {
   ST.op = 'deep';
   let r;
   try {
-    Dlg.open(`<h3>深度扫描</h3><div class="sub">正在遍历用户目录找规则之外的噪声：空文件夹、垃圾文件、失效快捷方式、疑似已卸载软件残留。<br>可能比常规扫描久一些。结果全部为逐项确认项，不进入自动清理。</div><div class="body"></div><div class="foot"></div>`, { onEsc() {} });
+    const sd = scanDlg('深度扫描', '正在遍历用户目录找规则之外的噪声：空文件夹、垃圾文件、失效快捷方式、疑似已卸载软件残留。<br>可能比常规扫描久一些。结果全部为逐项确认项，不进入自动清理。');
     Dlg.locked = true;
-    try { r = await go('deepScanNow'); } finally { Dlg.locked = false; Dlg.close(); }
+    try { r = await go('deepScanNow'); } finally { sd.done(); Dlg.locked = false; Dlg.close(); }
   } finally { ST.op = null; }
   if (!r || !Array.isArray(r.items)) { toast('深度扫描失败：' + humanErr(r && r.error)); return; }
   const fresh = r.items.filter(x => x && x.path), have = new Set(ST.items.map(x => x.path));
   ST.items = ST.items.concat(fresh.filter(x => !have.has(x.path)));
+  if (fresh.length) Data.filter = 'rev';   // 深扫项全部落在「待确认」——直接切过去看结果
   RENDER[ST.page] && RENDER[ST.page]();
-  toast(fresh.length ? `深度扫描找到 ${fresh.length} 项，共 ${fmt(sum(fresh, x => x.size))}（请逐项确认）` : '深度扫描没有发现新内容');
+  toast(fresh.length ? `深度扫描找到 ${fresh.length} 项，共 ${fmt(sum(fresh, x => x.size))}（请逐项确认）${cancelledNote(r)}` : '深度扫描没有发现新内容');
 }
 
 /* ---------- 重复文件：≥10MB 同尺寸+同指纹成组的文件 ---------- */
@@ -451,33 +465,35 @@ async function runDupFiles() {
   ST.op = 'dup';
   let r;
   try {
-    Dlg.open(`<h3>重复文件猎手</h3><div class="sub">正在遍历用户目录，找 ≥10MB 且"同尺寸+同指纹"的文件组…<br>每一份都会列出，由你决定删哪份。结果全部为逐项确认项。</div><div class="body"></div><div class="foot"></div>`, { onEsc() {} });
+    const sd = scanDlg('重复文件猎手', '正在遍历用户目录，找 ≥10MB 且"同尺寸+同指纹"的文件组…<br>每一份都会列出，由你决定删哪份。结果全部为逐项确认项。');
     Dlg.locked = true;
-    try { r = await go('findDupFiles'); } finally { Dlg.locked = false; Dlg.close(); }
+    try { r = await go('findDupFiles'); } finally { sd.done(); Dlg.locked = false; Dlg.close(); }
   } finally { ST.op = null; }
   if (!r || !Array.isArray(r.items)) { toast('查找失败：' + humanErr(r && r.error)); return; }
   const fresh = r.items.filter(x => x && x.path), have = new Set((ST.bigfiles || []).map(x => x.path));
   ST.bigfiles = (ST.bigfiles || []).concat(fresh.filter(x => !have.has(x.path)));
   if (fresh.length) Data.filter = 'big';
   RENDER[ST.page] && RENDER[ST.page]();
-  toast(fresh.length ? `找到 ${fresh.length} 个疑似重复文件，共 ${fmt(sum(fresh, x => x.size))}（请逐项确认）` : '没有发现成组的重复文件');
+  toast(fresh.length ? `找到 ${fresh.length} 个疑似重复文件，共 ${fmt(sum(fresh, x => x.size))}（请逐项确认）${cancelledNote(r)}` : '没有发现成组的重复文件');
 }
 
 /* ---------- 不再提示：把这条规则/路径加进忽略名单，扫描时自动跳过 ---------- */
 async function ignoreFlow(it) {
+  /* 共享 ruleId 的项（深扫、查重、大文件、启发子项 ::h）只能按路径忽略——
+     按规则 id 忽略会把整类（所有空文件夹/所有疑似残留）永久隐藏，误伤太大 */
+  const pathOnly = (it.ruleId || '').endsWith('::h') || /^(deep-|dupfile|bigfile)/.test(it.ruleId || '');
   const ok = await confirmDlg({
     title: `以后扫描不再提示「${it.app}」？`,
     sub: `路径：${esc(it.path)}`,
-    body: `<div class="callout">这条规则（以及这个具体路径）会被记入忽略名单，之后扫描自动跳过。可以在「设置 → 已忽略项目」里恢复。</div>`,
+    body: `<div class="callout">${pathOnly ? '这个具体路径会被记入忽略名单，同类的其他项目不受影响。' : '这条规则（以及这个具体路径）会被记入忽略名单，之后扫描自动跳过。'}可以在「设置 → 已忽略项目」里恢复。</div>`,
     okText: '不再提示', hold: false,
   });
   if (!ok) return;
-  const r = await go('ignoreItem', { ruleId: it.ruleId, path: it.path });
+  const r = await go('ignoreItem', { ruleId: pathOnly ? '' : it.ruleId, path: it.path });
   if (r && r.ok) {
-    /* 启发式子项 ruleId 是 "父::h"——只按路径隐藏这一条，不误伤同规则的其他 ::h 兄弟项
-       （后端按规则 id 匹配，::h 永不命中，这些项下次扫描仍会回来，由 ignorePaths 兜底） */
-    const hid = (it.ruleId || '').endsWith('::h');
-    ST.items = ST.items.filter(x => x.path !== it.path && (hid || x.ruleId !== it.ruleId));
+    ST.items = ST.items.filter(x => x.path !== it.path && (pathOnly || x.ruleId !== it.ruleId));
+    ST.bigfiles = ST.bigfiles.filter(x => x.path !== it.path);
+    Data.sel.delete(it.path);
     Data.open = ''; refreshChrome(); RENDER[ST.page] && RENDER[ST.page]();
     toast('已加入忽略名单，之后扫描不再显示');
   } else toast('操作失败：' + humanErr(r && r.error));

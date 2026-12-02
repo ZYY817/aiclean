@@ -264,8 +264,13 @@ func ignoreItem(a ...any) (any, error) {
 		return nil, err
 	}
 	p := s.Prefs()
-	rules := append(anySlice(p["ignoreRules"]), rid)
-	paths := append(anySlice(p["ignorePaths"]), path)
+	rules, paths := anySlice(p["ignoreRules"]), anySlice(p["ignorePaths"])
+	if rid != "" { // 深扫/查重/大文件等共享 ruleId 的项只按路径忽略，空串不入名单
+		rules = append(rules, rid)
+	}
+	if path != "" {
+		paths = append(paths, path)
+	}
 	s.SetPrefs(map[string]any{"ignoreRules": rules, "ignorePaths": paths})
 	return map[string]any{"ok": true}, nil
 }
@@ -369,9 +374,12 @@ func checkStillClosed(it model.ScanItem) error {
 // 遍历 %USERPROFILE% + C:\Users\Public + C:\ 根目录散文件；
 // 跳过 reparse（含 OneDrive 云占位）、页面/休眠文件、本程序数据目录。
 // 同尺寸文件做快速指纹比对，标记 dup=true（"可能重复"）。
+var errWalkAbort = fmt.Errorf("walk aborted") // 取消信号：终止 WalkDir
+
 func findBigFiles(_ ...any) (any, error) {
 	stop := startHeartbeat()
 	defer close(stop)
+	scanner.ResetCancel()
 	const minSize = int64(300) << 20
 	var out []model.ScanItem
 	storeRoot := ""
@@ -402,6 +410,9 @@ func findBigFiles(_ ...any) (any, error) {
 	}
 	walk := func(root string) {
 		filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+			if scanner.Cancelled() {
+				return errWalkAbort
+			}
 			if err != nil {
 				return nil
 			}
@@ -447,6 +458,8 @@ func findBigFiles(_ ...any) (any, error) {
 	if len(out) > 150 {
 		out = out[:150]
 	}
+	cancelled := scanner.Cancelled()
+	_, out = applyIgnoreFilters(nil, out) // "不再提示"按路径对大文件同样生效
 	markBigDups(out)
 	scanMu.Lock()
 	lastBig = map[string]model.ScanItem{}
@@ -454,7 +467,7 @@ func findBigFiles(_ ...any) (any, error) {
 		lastBig[normPath(it.Path)] = it
 	}
 	scanMu.Unlock()
-	return map[string]any{"items": out, "count": len(out)}, nil
+	return map[string]any{"items": out, "count": len(out), "cancelled": cancelled}, nil
 }
 
 // shortDirL 大文件显示的短路径（去掉盘符前缀）
@@ -505,6 +518,9 @@ func markBigDups(items []model.ScanItem) {
 	fp := fileFingerprint
 	nextG := 0
 	for _, idxs := range bySize {
+		if scanner.Cancelled() {
+			return
+		}
 		if len(idxs) < 2 {
 			continue
 		}
@@ -541,6 +557,9 @@ var dupSkipNames = map[string]bool{
 // 跳过 reparse（junction/云占位）与 storeRoot（本工具数据目录）。
 func dupCollect(root, storeRoot string, minSize int64, bySize map[int64][]string) {
 	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if scanner.Cancelled() {
+			return errWalkAbort
+		}
 		if err != nil {
 			return nil
 		}
@@ -595,6 +614,7 @@ func dupGroups(bySize map[int64][]string) [][]string {
 func findDupFiles(_ ...any) (any, error) {
 	stop := startHeartbeat()
 	defer close(stop)
+	scanner.ResetCancel()
 	const minSize = int64(10) << 20
 	storeRoot := ""
 	if s, e := mustStore(); e == nil {
@@ -628,6 +648,8 @@ func findDupFiles(_ ...any) (any, error) {
 	if len(out) > 300 {
 		out = out[:300]
 	}
+	cancelled := scanner.Cancelled()
+	_, out = applyIgnoreFilters(nil, out) // "不再提示"按路径对重复文件同样生效
 	scanMu.Lock()
 	if lastBig == nil {
 		lastBig = map[string]model.ScanItem{}
@@ -636,7 +658,7 @@ func findDupFiles(_ ...any) (any, error) {
 		lastBig[normPath(it.Path)] = it
 	}
 	scanMu.Unlock()
-	return map[string]any{"items": out, "count": len(out)}, nil
+	return map[string]any{"items": out, "count": len(out), "cancelled": cancelled}, nil
 }
 
 // applyIgnoreFilters 应用"不再提示"名单：rules 非空按 ruleId 过滤规则，

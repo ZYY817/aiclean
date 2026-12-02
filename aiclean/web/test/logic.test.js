@@ -55,6 +55,9 @@ const tests = `
   t('kindOf default',    kindOf(it({ action: 'keep' })) === 'rev');
   t('kindOf reportOnly', kindOf(it({ action: 'clean', reportOnly: true })) === 'stat');
   t('kindOf stat>lock',  kindOf(it({ reportOnly: true, state: 'locked' })) === 'stat');
+  /* 启发式命中（深度扫描/按名发现）一律落待确认：不进一键清理，行内仍可逐项处理 */
+  t('kindOf heuristic→rev', kindOf(it({ action: 'clean', heuristic: true })) === 'rev');
+  t('kindOf dup stays big', kindOf(it({ big: true, heuristic: true, dup: true })) === 'big');
 
   /* needsPrune */
   t('prune flag',  needsPrune(it({ prunable: true })) === true);
@@ -69,6 +72,7 @@ const tests = `
   t('sel big',     selectable(it({ big: true })) === true);         // 大文件可批量勾选（删除走按住确认）
   t('sel special', selectable(it({ action: 'clean', special: 'hiberOff' })) === false); // 特殊操作不进批量
   t('sel reportOnly', selectable(it({ action: 'clean', reportOnly: true })) === false); // 汇总目录禁勾选
+  t('sel heuristic', selectable(it({ action: 'clean', heuristic: true })) === true);    // 深扫项可勾选（逐项确认）
 
   /* summary：数量/体积汇总 + 已迁移按账本记账 */
   ST.c = { total: 100 * GB, free: 40 * GB };
