@@ -248,6 +248,7 @@ func Scan(rules []model.Rule) []model.ScanItem {
 			if isFile {
 				it := r.ToItem(abs, shortDir(abs))
 				it.Size, it.Files, it.LastMod = st.Size(), 1, st.ModTime().Format("2006-01-02")
+				it.CanMigrate = false
 				for _, pn := range r.RequiresClosed { // 文件项也要查进程占用（sqlite 等）
 					if procMatch(procs, pn) {
 						it.LockedBy = append(it.LockedBy, pn)
@@ -297,6 +298,7 @@ func Scan(rules []model.Rule) []model.ScanItem {
 			roots = append(roots, c.path)
 		}
 		it := c.r.ToItem(c.path, shortDir(c.path))
+		it.CanMigrate = !c.r.NoMigrate
 		// 进程占用检查
 		for _, pn := range c.r.RequiresClosed {
 			if procMatch(procs, pn) {
@@ -425,6 +427,39 @@ func Scan(rules []model.Rule) []model.ScanItem {
 	// 大的在前
 	sort.Slice(items, func(i, j int) bool { return items[i].Size > items[j].Size })
 	return items
+}
+
+// RuleRoots 展开全部规则路径（不统计大小），供深度扫描排除规则子树
+func RuleRoots(rules []model.Rule) map[string]bool {
+	seen := map[string]bool{}
+	for _, r := range rules {
+		if r.RegKey != "" {
+			continue
+		}
+		p := expandEnv(r.Path)
+		paths := []string{p}
+		if strings.ContainsAny(p, "*?") {
+			paths = nil
+			if m, _ := filepath.Glob(p); len(m) > 0 {
+				paths = m
+			}
+		}
+		for _, p2 := range paths {
+			seen[strings.ToLower(filepath.Clean(p2))] = true
+		}
+	}
+	return seen
+}
+
+// ScanDeep 深度扫描独立入口：规则之外的全盘噪声——
+// 空文件夹/垃圾文件/失效快捷方式/疑似卸载残留，全部启发式 review 级产出
+func ScanDeep(rules []model.Rule) []model.ScanItem {
+	ex := RuleRoots(rules)
+	var out []model.ScanItem
+	out = append(out, DeepScan(ex, nil)...)
+	out = append(out, OrphanScan(ex, nil)...)
+	sort.Slice(out, func(i, j int) bool { return out[i].Size > out[j].Size })
+	return out
 }
 
 // nameSet 小写名字集合（启发式精确匹配用）

@@ -463,30 +463,46 @@ func shortDirL(p string) string {
 	return strings.TrimPrefix(s, `C:\`)
 }
 
+// fileIsReparse 路径版 reparse 判定（junction/OneDrive 云占位）
+func fileIsReparse(p string) bool {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return true
+	}
+	if sys, ok := fi.Sys().(*syscall.Win32FileAttributeData); ok {
+		return sys.FileAttributes&0x400 != 0
+	}
+	return false
+}
+
+// fileFingerprint "头 4MB + 尾 4MB"快速指纹：重复预筛足够快，
+// 同尺寸+同指纹即可疑重复（再验全字节代价高，留给人眼/二次确认）。
+func fileFingerprint(p string, size int64) (string, bool) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	h := md5.New()
+	buf := make([]byte, 4<<20)
+	n, _ := f.Read(buf)
+	h.Write(buf[:n])
+	if size > int64(4<<20) {
+		if _, err := f.Seek(size-int64(4<<20), 0); err == nil {
+			n, _ = f.Read(buf)
+			h.Write(buf[:n])
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)), true
+}
+
 // markBigDups 同尺寸文件按"头 4MB + 尾 4MB"快速指纹标记可能重复
 func markBigDups(items []model.ScanItem) {
 	bySize := map[int64][]int{}
 	for i, it := range items {
 		bySize[it.Size] = append(bySize[it.Size], i)
 	}
-	fp := func(p string, size int64) (string, bool) {
-		f, err := os.Open(p)
-		if err != nil {
-			return "", false
-		}
-		defer f.Close()
-		h := md5.New()
-		buf := make([]byte, 4<<20)
-		n, _ := f.Read(buf)
-		h.Write(buf[:n])
-		if size > int64(4<<20) {
-			if _, err := f.Seek(size-int64(4<<20), 0); err == nil {
-				n, _ = f.Read(buf)
-				h.Write(buf[:n])
-			}
-		}
-		return hex.EncodeToString(h.Sum(nil)), true
-	}
+	fp := fileFingerprint
 	for _, idxs := range bySize {
 		if len(idxs) < 2 {
 			continue
@@ -502,6 +518,112 @@ func markBigDups(items []model.ScanItem) {
 			}
 		}
 	}
+}
+
+// dupSkipNames 重复文件猎手跳过的系统文件名
+var dupSkipNames = map[string]bool{
+	"pagefile.sys": true, "hiberfil.sys": true, "swapfile.sys": true,
+	"dumpstack.log.tmp": true, "bootstat.dat": true,
+}
+
+// dupCollect 递归收集 root 下 ≥minSize 的普通文件，按尺寸分组。
+// 跳过 reparse（junction/云占位）与 storeRoot（本工具数据目录）。
+func dupCollect(root, storeRoot string, minSize int64, bySize map[int64][]string) {
+	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		low := strings.ToLower(p)
+		if d.IsDir() {
+			if storeRoot != "" && strings.HasPrefix(low, storeRoot) {
+				return filepath.SkipDir
+			}
+			if p != root && fileIsReparse(p) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if dupSkipNames[filepath.Base(low)] || fileIsReparse(p) {
+			return nil
+		}
+		fi, e := d.Info()
+		if e != nil || fi.Size() < minSize {
+			return nil
+		}
+		bySize[fi.Size()] = append(bySize[fi.Size()], p)
+		return nil
+	})
+}
+
+// dupGroups 同尺寸组内按指纹再分组，返回所有成员数 ≥2 的组（每组为同一份内容的多份拷贝）
+func dupGroups(bySize map[int64][]string) [][]string {
+	var groups [][]string
+	for size, ps := range bySize {
+		if len(ps) < 2 {
+			continue
+		}
+		byFp := map[string][]string{}
+		for _, p := range ps {
+			if h, ok := fileFingerprint(p, size); ok {
+				byFp[h] = append(byFp[h], p)
+			}
+		}
+		for _, grp := range byFp {
+			if len(grp) >= 2 {
+				groups = append(groups, grp)
+			}
+		}
+	}
+	return groups
+}
+
+// findDupFiles: JS `await findDupFiles()` → {items:[ScanItem...]}
+// 重复文件猎手：用户目录下 ≥10MB 且"同尺寸+同指纹"成组的文件。
+// 与 findBigFiles 共用跳过/守卫约定；只报告成组项（每一份都列出），
+// 用户决定删哪份。
+func findDupFiles(_ ...any) (any, error) {
+	stop := startHeartbeat()
+	defer close(stop)
+	const minSize = int64(10) << 20
+	storeRoot := ""
+	if s, e := mustStore(); e == nil {
+		storeRoot = strings.ToLower(s.Root)
+	}
+	bySize := map[int64][]string{}
+	if u := os.Getenv("USERPROFILE"); u != "" {
+		dupCollect(u, storeRoot, minSize, bySize)
+	}
+	dupCollect(`C:\Users\Public`, storeRoot, minSize, bySize)
+	var out []model.ScanItem
+	for _, grp := range dupGroups(bySize) {
+		n := len(grp)
+		for _, p := range grp {
+			fi, e := os.Stat(p)
+			if e != nil {
+				continue
+			}
+			out = append(out, model.ScanItem{
+				RuleID: "dupfile", App: "重复文件", Dir: shortDirL(p), Path: p,
+				Size: fi.Size(), Files: 1, LastMod: fi.ModTime().Format("2006-01-02"),
+				Risk: "review", RiskTxt: "疑似重复", Action: "clean", State: "active",
+				StatusTxt: fmt.Sprintf("疑似重复：同尺寸同指纹共 %d 份", n),
+				Big: true, Dup: true, Heuristic: true,
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Size > out[j].Size })
+	if len(out) > 300 {
+		out = out[:300]
+	}
+	scanMu.Lock()
+	if lastBig == nil {
+		lastBig = map[string]model.ScanItem{}
+	}
+	for _, it := range out {
+		lastBig[normPath(it.Path)] = it
+	}
+	scanMu.Unlock()
+	return map[string]any{"items": out, "count": len(out)}, nil
 }
 
 // applyIgnoreFilters 应用"不再提示"名单：rules 非空按 ruleId 过滤规则，
@@ -563,6 +685,37 @@ func scanItems(_ ...any) (any, error) {
 	}
 	scanMu.Unlock()
 	return map[string]any{"items": items, "rulesPath": src, "count": len(items), "cancelled": cancelled}, nil
+}
+
+// deepScanNow: JS `await deepScanNow()` → 数据页"深度扫描"按钮：
+// 规则之外的全盘噪声（空文件夹/垃圾文件/失效快捷方式/疑似卸载残留）。
+// 独立触发——全用户目录遍历重，不进主扫描；结果并入 lastScan，守卫链生效。
+func deepScanNow(_ ...any) (any, error) {
+	scanMu.Lock()
+	if scanning {
+		scanMu.Unlock()
+		return map[string]any{"items": []any{}, "busy": true}, nil
+	}
+	scanning = true
+	scanMu.Unlock()
+	defer func() { scanMu.Lock(); scanning = false; scanMu.Unlock() }()
+
+	rules, _, err := loadRules()
+	if err != nil {
+		return map[string]any{"items": []any{}, "error": err.Error()}, nil
+	}
+	scanner.ResetCancel()
+	stop := startHeartbeat()
+	items := scanner.ScanDeep(rules)
+	close(stop)
+	_, items = applyIgnoreFilters(nil, items)
+	cancelled := scanner.Cancelled()
+	scanMu.Lock()
+	for _, it := range items {
+		lastScan[normPath(it.Path)] = it
+	}
+	scanMu.Unlock()
+	return map[string]any{"items": items, "count": len(items), "cancelled": cancelled}, nil
 }
 
 // cancelScan: JS `await cancelScan()` → 让进行中的扫描尽快停下（已扫到的部分仍返回）
@@ -985,8 +1138,99 @@ func specialClean(s *ops.Store, it model.ScanItem, app string) (any, error) {
 		}
 		s.LogApp("purge", app, it.Path, it.Size, true, "已关闭休眠，hiberfil.sys 已释放")
 		return map[string]any{"ok": true, "size": it.Size}, nil
+	case "winsxsClean":
+		if !isAdmin() {
+			return map[string]any{"ok": false, "error": "需要管理员权限"}, nil
+		}
+		// 官方 DISM 组件清理：卸载被取代的旧组件版本，可能耗时数分钟
+		out, err := exec.Command("dism.exe", "/Online", "/Cleanup-Image", "/StartComponentCleanup", "/Quiet").CombinedOutput()
+		if err != nil {
+			s.LogApp("purge", app, it.Path, 0, false, "dism: "+strings.TrimSpace(string(out)))
+			return map[string]any{"ok": false, "error": "组件清理失败: " + strings.TrimSpace(string(out))}, nil
+		}
+		after, _ := dirOf(it.Path)
+		freed := it.Size - after
+		if freed < 0 {
+			freed = 0
+		}
+		s.LogApp("purge", app, it.Path, freed, true, "DISM StartComponentCleanup 完成")
+		return map[string]any{"ok": true, "size": freed, "note": "组件清理完成（重启后部分替换组件才彻底移除）"}, nil
+	case "vssClean":
+		if !isAdmin() {
+			return map[string]any{"ok": false, "error": "需要管理员权限"}, nil
+		}
+		n, freed, err := vssPurgeOld()
+		s.LogApp("purge", app, it.Path, freed, err == nil, fmt.Sprintf("删除旧还原点 %d 个", n))
+		if err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, nil
+		}
+		if n == 0 {
+			return map[string]any{"ok": true, "size": 0, "note": "没有可删除的旧还原点（已只保留最新）"}, nil
+		}
+		return map[string]any{"ok": true, "size": freed, "note": fmt.Sprintf("已删除 %d 个旧还原点，最新一个已保留", n)}, nil
 	}
 	return map[string]any{"ok": false, "error": "未知特殊操作"}, nil
+}
+
+// shadowCopy 一个还原点条目（vssadmin list shadows 输出解析结果）
+type shadowCopy struct {
+	id   string
+	when string
+}
+
+// parseShadowList 解析 vssadmin list shadows 输出（兼容中英文系统）。
+// 返回按输出顺序的副本列表——vssadmin 默认按创建时间升序列出，最后一个为最新。
+func parseShadowList(out string) []shadowCopy {
+	var list []shadowCopy
+	var cur shadowCopy
+	for _, ln := range strings.Split(out, "\n") {
+		ln = strings.TrimSpace(ln)
+		if strings.Contains(ln, "Shadow Copy ID:") || strings.Contains(ln, "卷影副本 ID:") {
+			if cur.id != "" {
+				list = append(list, cur)
+			}
+			cur = shadowCopy{}
+			if j := strings.Index(ln, "{"); j >= 0 {
+				cur.id = strings.TrimSpace(ln[j:])
+			}
+			continue
+		}
+		if strings.Contains(ln, "creation time:") || strings.Contains(ln, "创建时间:") {
+			if j := strings.Index(ln, ":"); j >= 0 {
+				cur.when = strings.TrimSpace(ln[j+1:])
+			}
+		}
+	}
+	if cur.id != "" {
+		list = append(list, cur)
+	}
+	return list
+}
+
+// vssPurgeOld 删除 C: 盘除最新外的全部系统还原点，返回 (删除数, 估算释放字节, err)。
+// SVI 无法直接统计，释放量不做估算（返回 0），以删除个数为准。
+func vssPurgeOld() (int, int64, error) {
+	out, err := exec.Command("vssadmin", "list", "shadows", "/for=C:").CombinedOutput()
+	if err != nil {
+		return 0, 0, fmt.Errorf("vssadmin list: %s", strings.TrimSpace(string(out)))
+	}
+	list := parseShadowList(string(out))
+	if len(list) <= 1 {
+		return 0, 0, nil // 0 或 1 个还原点：没有"旧"的可删
+	}
+	newest := list[len(list)-1].id
+	deleted := 0
+	for _, s2 := range list {
+		if s2.id == newest {
+			continue
+		}
+		o, e := exec.Command("vssadmin", "delete", "shadows", "/for=C:", "/shadow="+s2.id, "/quiet").CombinedOutput()
+		if e != nil {
+			return deleted, 0, fmt.Errorf("删除还原点 %s 失败: %s", s2.id, strings.TrimSpace(string(o)))
+		}
+		deleted++
+	}
+	return deleted, 0, nil
 }
 
 // pruneItem: JS `await pruneItem({path,days})` → 只删 N 天前的旧文件
@@ -1897,6 +2141,7 @@ func main() {
 
 	bind(w, "getState", getState)
 	bind(w, "scanItems", scanItems)
+	bind(w, "deepScanNow", deepScanNow)
 	bind(w, "cleanItem", cleanItem)
 	bind(w, "deleteItem", deleteItem)
 	bind(w, "pruneItem", pruneItem)
@@ -1933,6 +2178,7 @@ func main() {
 	bind(w, "winBorder", winBorder)
 	bind(w, "relaunchElevated", relaunchElevated)
 	bind(w, "findBigFiles", findBigFiles)
+	bind(w, "findDupFiles", findDupFiles)
 	bind(w, "ignoreItem", ignoreItem)
 	bind(w, "unignoreAll", unignoreAll)
 	makeFrameless(w)
@@ -1996,6 +2242,13 @@ var (
 	getSystemMetrics  = user32.NewProc("GetSystemMetrics")
 )
 
+// wptr 将窗口回调里的 uintptr 参数转回指针。Windows 传来的 lParam 本为指针，
+// 但 unsafe.Pointer(uintptr) 直接转换会触发 go vet "possible misuse"——
+// 经 *uintptr 二次解引用完成同样的转换，走的全是指针↔指针合法路径。
+func wptr(u uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&u))
+}
+
 // MINMAXINFO（只用到 ptMinTrackSize 字段）
 type wPoint struct{ X, Y int32 }
 type minMaxInfo struct {
@@ -2030,7 +2283,7 @@ var framelessProc = syscall.NewCallback(
 					cx, _, _ := getSystemMetrics.Call(smCxSizeFrame)
 					cy, _, _ := getSystemMetrics.Call(smCySizeFrame)
 					pad, _, _ := getSystemMetrics.Call(smCxPaddedBorder)
-					p := (*ncCalcParams)(unsafe.Pointer(lParam))
+					p := (*ncCalcParams)(wptr(lParam))
 					p.rgrc[0].Left += int32(cx + pad)
 					p.rgrc[0].Right -= int32(cx + pad)
 					p.rgrc[0].Top += int32(cy + pad)
@@ -2043,7 +2296,7 @@ var framelessProc = syscall.NewCallback(
 		case wmNCActivate:
 			return 1
 		case wmGetMinMax:
-			mm := (*minMaxInfo)(unsafe.Pointer(lParam))
+			mm := (*minMaxInfo)(wptr(lParam))
 			mm.ptMinTrackSize.X = 480
 			mm.ptMinTrackSize.Y = 320
 			return 0

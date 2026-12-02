@@ -22,7 +22,7 @@ type ScanItem struct {
 	PrunableSize   int64    `json:"prunableSize,omitempty"` // 超过阈值部分的字节数
 	MovedTo        string   `json:"movedTo,omitempty"`      // migrated 项的 junction 目标
 	NeedsAdmin     bool     `json:"needsAdmin,omitempty"`   // 需要管理员权限才能处理
-	Special        string   `json:"special,omitempty"`      // 特殊操作: recycleBin|winUpdate|hiberOff
+	Special        string   `json:"special,omitempty"`      // 特殊操作: recycleBin|winUpdate|hiberOff|winsxsClean|vssClean
 	Big            bool     `json:"big,omitempty"`          // 大文件猎手命中的散文件
 	Dup            bool     `json:"dup,omitempty"`          // 疑似重复文件（尺寸+指纹一致）
 	ReportOnly     bool     `json:"reportOnly,omitempty"`   // 汇总目录（显示尺寸已扣除子项）
@@ -34,6 +34,7 @@ type ScanItem struct {
 	Registry       bool     `json:"registry,omitempty"`       // 注册表项（path 形如 reg:HIVE\Key[\#Value]）
 	RegKey         string   `json:"regKey,omitempty"`         // 完整键路径 HKCU\... / HKLM\...
 	RegValue       string   `json:"regValue,omitempty"`       // 值名；空 = 目标是键本身
+	CanMigrate     bool     `json:"canMig,omitempty"`         // 目录项可迁移到其它盘（junction 重定向）
 }
 
 // Rule rules.json 单条规则
@@ -49,7 +50,7 @@ type Rule struct {
 	DefaultPruneDays int      `json:"defaultPruneDays"`
 	OlderThanDays    int      `json:"olderThanDays"`  // delete 规则但只删旧文件（隐含 prunable）
 	RequiresAdmin    bool     `json:"requiresAdmin"`  // 需要管理员权限（未提权时锁定）
-	Special          string   `json:"special"`        // 特殊操作: recycleBin|winUpdate|hiberOff
+	Special          string   `json:"special"`        // 特殊操作: recycleBin|winUpdate|hiberOff|winsxsClean|vssClean
 	ReportOnly       bool     `json:"reportOnly"`     // 汇总目录：不吞掉子规则，显示尺寸=自身-已单列子项
 	ScanHeuristics   bool     `json:"scanHeuristics"` // 按名字模式发现子目录（cache/logs→可清，data/session→待确认）
 	MatchFile        string   `json:"matchFile"`      // 命中的目录里必须存在该文件才生效（支持 glob，如 *.vhdx）

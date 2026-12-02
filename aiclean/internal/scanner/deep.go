@@ -1,0 +1,227 @@
+//go:build windows
+
+package scanner
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+
+	"aiclean/internal/junction"
+	"aiclean/internal/model"
+)
+
+// deep.go — 全盘深度扫描：规则之外的三类"系统噪声"。
+// 全部产出启发式项（Heuristic=true）：界面可勾选清理，自动清理永不触碰。
+
+const (
+	deepMaxEmpty = 300 // 各类条数上限：防噪声刷屏
+	deepMaxJunk  = 500
+	deepMaxLnk   = 100
+)
+
+// junkPat 垃圾文件特征：pat 为小写 glob；days 为最小文件龄（0=不限）；
+// appdataOnly 限定只在 AppData/ProgramData 下判定（避免误伤用户文档里的同名正常文件）
+var deepJunk = []struct {
+	pat         string
+	days        int
+	appdataOnly bool
+}{
+	{`~$*`, 0, false},          // Office 锁文件残留
+	{`*.~*`, 0, false},         // 编辑器备份尾巴（file.txt.~1~）
+	{`thumbs.db`, 0, false},    // 缩略图缓存
+	{`ehthumbs.db`, 0, false},  // 旧版缩略图
+	{`.ds_store`, 0, false},    // macOS 交叉污染
+	{`*.crdownload`, 0, false}, // Chrome 未完成下载
+	{`*.partial`, 0, false},    // Edge/IE 未完成下载
+	{`*.part`, 0, false},       // Firefox 未完成下载
+	{`*.download`, 0, false},   // Safari 未完成下载
+	{`etilqs_*`, 0, false},     // sqlite 临时残留
+	{`*.tmp`, 30, true},        // 超龄临时文件
+	{`*.temp`, 30, true},
+	{`*.log`, 90, true},        // 超龄日志（AppData 内）
+	{`*.dmp`, 0, true},         // 散落的崩溃转储
+	{`*.bak`, 90, true},        // 超龄备份
+	{`*.old`, 90, true},
+}
+
+// adScope appdataOnly 模式的判定域：真实 AppData 三层 + ProgramData 的规范化前缀
+func adScope() []string {
+	lad := os.Getenv("LOCALAPPDATA")
+	return []string{
+		normPath(lad), normPath(os.Getenv("APPDATA")),
+		normPath(filepath.Join(lad, "..", "LocalLow")), normPath(os.Getenv("PROGRAMDATA")),
+	}
+}
+
+func inScope(low string, roots []string) bool {
+	for _, r := range roots {
+		if r != "" && (low == r || strings.HasPrefix(low, r+`\`)) {
+			return true
+		}
+	}
+	return false
+}
+
+// normPath 与 main.go 同款：小写 + Clean，供 exclude 路径键一致比较
+func normPath(p string) string { return strings.ToLower(filepath.Clean(p)) }
+
+// DeepScan 遍历用户域目录（默认 USERPROFILE + ProgramData），
+// exclude 为规则已覆盖的路径（连同子树跳过，防止与规则项重复计数）。
+func DeepScan(exclude map[string]bool, roots []string) []model.ScanItem {
+	if len(roots) == 0 {
+		home := os.Getenv("USERPROFILE")
+		roots = []string{home, os.Getenv("PROGRAMDATA")}
+	}
+	now := time.Now()
+	scope := adScope()
+	// 自管巨树跳过：UWP Packages（几十万文件、系统自管、深扫无意义）
+	skip := map[string]bool{
+		normPath(filepath.Join(os.Getenv("LOCALAPPDATA"), "Packages")): true,
+	}
+	const maxVisit = 400_000 // 遍历封顶：病理环境也不让深扫失控
+	var visited int64
+	var out []model.ScanItem
+
+	// 目录文件计数：文件命中即给全部祖先 +1，结束后 0 计数的目录即"空"
+	counts := map[string]int{}
+	var dirs []string
+	markNonEmpty := func(p string) { counts[normPath(p)]++ }
+
+	for _, root := range roots {
+		root = filepath.Clean(root)
+		if root == "" {
+			continue
+		}
+		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if Cancelled() || visited > maxVisit {
+				return fs.SkipAll
+			}
+			if err != nil {
+				markNonEmpty(p) // 进不去的目录按"有内容"处理，不误报为空
+				return nil
+			}
+			low := normPath(p)
+			if d.IsDir() {
+				if exclude[low] || skip[low] || isReparsePath(p) {
+					markNonEmpty(p)
+					return fs.SkipDir
+				}
+				counts[low] += 0
+				dirs = append(dirs, p)
+				return nil
+			}
+			visited++
+			// 文件：给所有祖先目录记数
+			for pp := filepath.Dir(p); ; pp = filepath.Dir(pp) {
+				counts[normPath(pp)]++
+				if pp == root || filepath.Dir(pp) == pp {
+					break
+				}
+			}
+			fi, e := d.Info()
+			if e != nil || !fi.Mode().IsRegular() {
+				return nil
+			}
+			if isCloudPlaceholder(fi) {
+				return nil
+			}
+			name := strings.ToLower(d.Name())
+			// 失效快捷方式（任何位置：桌面/开始菜单/散落各处）
+			if strings.HasSuffix(name, ".lnk") && len(out) < deepMaxLnk {
+				if tgt, broken := lnkTarget(p); broken {
+					out = append(out, deepItem(p, fi, "失效快捷方式 → "+tgt, "deep-lnk"))
+				}
+			}
+			// 垃圾文件特征
+			if len(out) < deepMaxJunk+deepMaxLnk {
+				for _, j := range deepJunk {
+					if j.appdataOnly && !inScope(low, scope) {
+						continue
+					}
+					if ok, _ := filepath.Match(j.pat, name); !ok {
+						continue
+					}
+					if j.days > 0 && now.Sub(fi.ModTime()) < time.Duration(j.days)*24*time.Hour {
+						continue
+					}
+					out = append(out, deepItem(p, fi, "无用文件（"+j.pat+"）", "deep-junk"))
+					break
+				}
+			}
+			return nil
+		})
+	}
+
+	// 空文件夹：0 文件计数；只报最外层（父空则子不重复报）
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) < len(dirs[j]) })
+	reported := map[string]bool{}
+	n := 0
+	for _, d := range dirs {
+		if n >= deepMaxEmpty {
+			break
+		}
+		low := normPath(d)
+		if counts[low] > 0 {
+			continue
+		}
+		under := false
+		for pp := filepath.Dir(low); ; pp = filepath.Dir(pp) {
+			if reported[pp] {
+				under = true
+				break
+			}
+			if filepath.Dir(pp) == pp {
+				break
+			}
+		}
+		if under {
+			continue
+		}
+		reported[low] = true
+		n++
+		out = append(out, model.ScanItem{
+			RuleID: "deep-empty", App: "深度扫描", Dir: shortDir(d), Path: d,
+			Note: "空文件夹（内部无任何文件）", Risk: "cache", RiskTxt: "低风险",
+			Action: "clean", StatusTxt: "可清理", State: "active",
+			Category: "deep", Heuristic: true,
+		})
+	}
+	return out
+}
+
+func deepItem(p string, fi fs.FileInfo, note, id string) model.ScanItem {
+	return model.ScanItem{
+		RuleID: id, App: "深度扫描", Dir: shortDir(p), Path: p,
+		Size: fi.Size(), Files: 1, LastMod: fi.ModTime().Format("2006-01-02"),
+		Note: note, Risk: "cache", RiskTxt: "低风险",
+		Action: "clean", StatusTxt: "可清理", State: "active",
+		Category: "deep", Heuristic: true,
+	}
+}
+
+func isReparsePath(p string) bool {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return false
+	}
+	if sys, ok := fi.Sys().(*syscall.Win32FileAttributeData); ok && sys.FileAttributes&0x400 != 0 {
+		return true
+	}
+	return junction.IsJunction(p)
+}
+
+// isCloudPlaceholder OneDrive/云盘占位文件：只下载元数据，扫尺寸不应触发云端拉取
+func isCloudPlaceholder(fi fs.FileInfo) bool {
+	sys, ok := fi.Sys().(*syscall.Win32FileAttributeData)
+	if !ok {
+		return false
+	}
+	const recallOnDataAccess = 0x400000 // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+	const recallOnOpen = 0x40000        // FILE_ATTRIBUTE_RECALL_ON_OPEN
+	return sys.FileAttributes&(recallOnDataAccess|recallOnOpen) != 0
+}

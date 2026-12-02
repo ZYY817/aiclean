@@ -3939,6 +3939,30 @@
       "risk": "caution",
       "action": "delete",
       "note": "映射网络驱动器历史：「映射网络驱动器」对话框的历史记录。"
+    },
+    {
+      "id": "winsxs-comp",
+      "path": "C:\\Windows\\WinSxS",
+      "tool": "系统",
+      "category": "system",
+      "risk": "review",
+      "action": "review",
+      "requiresClosed": [],
+      "requiresAdmin": true,
+      "special": "winsxsClean",
+      "note": "Windows 组件存储。官方 DISM 卸载被取代的旧组件版本——不是删目录，安全但耗时可达数分钟，重启后才彻底生效。"
+    },
+    {
+      "id": "vss-old",
+      "path": "C:\\System Volume Information",
+      "tool": "系统",
+      "category": "system",
+      "risk": "review",
+      "action": "review",
+      "requiresClosed": [],
+      "requiresAdmin": true,
+      "special": "vssClean",
+      "note": "系统还原点存储区。删除除最新外的全部还原点腾空间——会失去早期回滚点，请确认不再需要回滚。未开启系统保护时无内容。"
     }
   ],
   "heuristics": {

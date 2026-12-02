@@ -58,7 +58,7 @@ function drawData() {
   if (!chips.some(c => c[0] === Data.filter)) Data.filter = 'all';
   const q = $('#d-q'), hadFocus = q && document.activeElement === q;
   $('#d-bar').innerHTML = chips.map(c => `<button class="fchip ${Data.filter === c[0] ? 'on' : ''}" data-f="${c[0]}">${c[0] === 'all' || c[0] === 'moved' ? '' : `<span class="sq cell c-${c[0]}"></span>`}${c[1]}<small class="n">${c[2]}</small></button>`).join('') +
-    `<span class="sp"></span><button class="btn sm" data-a="findbig">${bigN ? '重新查找大文件' : '查找大文件'}</button><input class="search" id="d-q" placeholder="搜索应用或路径" spellcheck="false" value="${esc(Data.q)}">`;
+    `<span class="sp"></span><button class="btn sm" data-a="deep">深度扫描</button><button class="btn sm" data-a="dup">重复文件</button><button class="btn sm" data-a="findbig">${bigN ? '重新查找大文件' : '查找大文件'}</button><input class="search" id="d-q" placeholder="搜索应用或路径" spellcheck="false" value="${esc(Data.q)}">`;
   if (hadFocus) { const n = $('#d-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
   drawRows();
 }
@@ -68,7 +68,7 @@ function rowHTML(it, max) {
   const mv = k === 'moved' && ST.migs ? ST.migs[it.path] : null;
   /* 数据盘未连接：迁移/迁回/删备份全部置灰（后端同样拦截） */
   const pinDis = ST.pinnedMissing ? ' disabled title="数据目录所在盘未连接，暂不可进行迁移操作"' : '';
-  const act = k === 'moved' ? `<button class="btn sm" data-a="rb"${pinDis}>迁回</button>` : k === 'lock' || it.needsAdmin || it.state === 'locked' ? `<span style="font-size:12.5px;color:var(--ink3)">${it.needsAdmin ? '需管理员' : '使用中'}</span>` : it.reportOnly ? (it.noMigrate ? '' : `<button class="btn sm" data-a="m"${pinDis}>搬到其他盘</button>`) : needsPrune(it) ? `<button class="btn sm" data-a="pr">清理旧文件</button>` : k === 'clean' || k === 'rev' || k === 'big' ? `<button class="btn sm" data-a="q">清理</button>` : k === 'mig' ? `<button class="btn sm" data-a="m"${pinDis}>迁移</button>` : `<span style="font-size:12.5px;color:var(--ink3)">已迁移</span>`;
+  const act = k === 'moved' ? `<button class="btn sm" data-a="rb"${pinDis}>迁回</button>` : k === 'lock' || it.needsAdmin || it.state === 'locked' ? `<span style="font-size:12.5px;color:var(--ink3)">${it.needsAdmin ? '需管理员' : '使用中'}</span>` : it.reportOnly ? (it.noMigrate ? '' : `<button class="btn sm" data-a="m"${pinDis}>搬到其他盘</button>`) : needsPrune(it) ? `<button class="btn sm" data-a="pr">清理旧文件</button>` : k === 'clean' || k === 'rev' || k === 'big' ? `<button class="btn sm" data-a="q">清理</button>${it.canMig ? `<button class="btn sm" data-a="m"${pinDis}>迁移</button>` : ''}` : k === 'mig' ? `<button class="btn sm" data-a="m"${pinDis}>迁移</button>` : `<span style="font-size:12.5px;color:var(--ink3)">已迁移</span>`;
   let h = `<div class="tr ${open ? 'open' : ''}" data-p="${esc(it.path)}">
     <button class="ck ${on ? 'on' : ''}" data-a="ck" ${selectable(it) ? '' : 'disabled'} aria-label="选择">${CHECK}</button>
     <span class="sq cell c-${k === 'moved' ? 'free' : k}"></span>
@@ -118,7 +118,8 @@ function drawRows() {
 
 function drawBatch() {
   const b = $('#d-batch'), pool = ST.items.concat(ST.bigfiles), sel = pool.filter(x => Data.sel.has(x.path));
-  const q = sel.filter(x => kindOf(x) !== 'mig'), m = sel.filter(x => kindOf(x) === 'mig');
+  const migOk = x => kindOf(x) === 'mig' || x.canMig;
+  const q = sel.filter(x => !migOk(x)), m = sel.filter(migOk);
   b.classList.toggle('show', sel.length > 0);
   if (!sel.length) return;
   b.innerHTML = `<span>已选 <b class="n">${sel.length}</b> 项，共 <b class="n">${fmt(sum(sel, x => x.size))}</b></span><span class="sp"></span>
@@ -147,6 +148,8 @@ async function onDataClick(e) {
     else if (act === 'rb' && it) rollbackFlow(it);
     else if (act === 'fb' && it) finishBakFlow(it);
     else if (act === 'findbig') runFindBig();
+    else if (act === 'deep') runDeepScan();
+    else if (act === 'dup') runDupFiles();
     else if (act === 'ig' && it) ignoreFlow(it);
     else if (act === 'elev') {
       const r = await go('relaunchElevated');
@@ -154,8 +157,8 @@ async function onDataClick(e) {
       // 提权成功时本窗口会自动退出，UAC 后开管理员实例
     }
     else if (act === 'm' && it) migrateFlow([it]);
-    else if (act === 'bq') quarantineFlow(ST.items.concat(ST.bigfiles).filter(x => Data.sel.has(x.path) && kindOf(x) !== 'mig'));
-    else if (act === 'bm') migrateFlow(ST.items.filter(x => Data.sel.has(x.path) && kindOf(x) === 'mig'));
+    else if (act === 'bq') quarantineFlow(ST.items.concat(ST.bigfiles).filter(x => Data.sel.has(x.path) && kindOf(x) !== 'mig' && !x.canMig));
+    else if (act === 'bm') migrateFlow(ST.items.filter(x => Data.sel.has(x.path) && (kindOf(x) === 'mig' || x.canMig)));
     return;
   }
   if (tr && !window.getSelection().toString()) { Data.open = Data.open === tr.dataset.p ? '' : tr.dataset.p; drawRows(); }
@@ -385,6 +388,41 @@ async function runFindBig() {
   RENDER[ST.page] && RENDER[ST.page]();
   const dupN = ST.bigfiles.filter(x => x.dup).length;
   toast(ST.bigfiles.length ? `找到 ${ST.bigfiles.length} 个超大文件，共 ${fmt(sum(ST.bigfiles, x => x.size))}${dupN ? `，其中 ${dupN} 个疑似重复` : ''}` : '没有发现 ≥300MB 的散落大文件');
+}
+
+/* ---------- 深度扫描：规则之外的全盘噪声（空文件夹/垃圾文件/失效快捷方式/卸载残留） ---------- */
+async function runDeepScan() {
+  if (ST.op) return toast('有操作正在进行，请稍候');
+  ST.op = 'deep';
+  let r;
+  try {
+    Dlg.open(`<h3>深度扫描</h3><div class="sub">正在遍历用户目录找规则之外的噪声：空文件夹、垃圾文件、失效快捷方式、疑似已卸载软件残留。<br>可能比常规扫描久一些。结果全部为逐项确认项，不进入自动清理。</div><div class="body"></div><div class="foot"></div>`, { onEsc() {} });
+    Dlg.locked = true;
+    try { r = await go('deepScanNow'); } finally { Dlg.locked = false; Dlg.close(); }
+  } finally { ST.op = null; }
+  if (!r || !Array.isArray(r.items)) { toast('深度扫描失败：' + humanErr(r && r.error)); return; }
+  const fresh = r.items.filter(x => x && x.path), have = new Set(ST.items.map(x => x.path));
+  ST.items = ST.items.concat(fresh.filter(x => !have.has(x.path)));
+  RENDER[ST.page] && RENDER[ST.page]();
+  toast(fresh.length ? `深度扫描找到 ${fresh.length} 项，共 ${fmt(sum(fresh, x => x.size))}（请逐项确认）` : '深度扫描没有发现新内容');
+}
+
+/* ---------- 重复文件：≥10MB 同尺寸+同指纹成组的文件 ---------- */
+async function runDupFiles() {
+  if (ST.op) return toast('有操作正在进行，请稍候');
+  ST.op = 'dup';
+  let r;
+  try {
+    Dlg.open(`<h3>重复文件猎手</h3><div class="sub">正在遍历用户目录，找 ≥10MB 且"同尺寸+同指纹"的文件组…<br>每一份都会列出，由你决定删哪份。结果全部为逐项确认项。</div><div class="body"></div><div class="foot"></div>`, { onEsc() {} });
+    Dlg.locked = true;
+    try { r = await go('findDupFiles'); } finally { Dlg.locked = false; Dlg.close(); }
+  } finally { ST.op = null; }
+  if (!r || !Array.isArray(r.items)) { toast('查找失败：' + humanErr(r && r.error)); return; }
+  const fresh = r.items.filter(x => x && x.path), have = new Set((ST.bigfiles || []).map(x => x.path));
+  ST.bigfiles = (ST.bigfiles || []).concat(fresh.filter(x => !have.has(x.path)));
+  if (fresh.length) Data.filter = 'big';
+  RENDER[ST.page] && RENDER[ST.page]();
+  toast(fresh.length ? `找到 ${fresh.length} 个疑似重复文件，共 ${fmt(sum(fresh, x => x.size))}（请逐项确认）` : '没有发现成组的重复文件');
 }
 
 /* ---------- 不再提示：把这条规则/路径加进忽略名单，扫描时自动跳过 ---------- */

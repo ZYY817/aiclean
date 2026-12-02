@@ -47,7 +47,7 @@ func validRegMode(s string) bool {
 
 func validSpecial(s string) bool {
 	switch s {
-	case "", "recycleBin", "winUpdate", "hiberOff":
+	case "", "recycleBin", "winUpdate", "hiberOff", "winsxsClean", "vssClean":
 		return true
 	}
 	return false
@@ -954,5 +954,154 @@ func TestUninstallAbortsWhenListWriteFails(t *testing.T) {
 	}
 	if _, e := os.Stat(ledger); e != nil {
 		t.Fatal("ledger deleted despite aborted uninstall")
+	}
+}
+
+// ---------- vssadmin 输出解析 / 重复文件指纹 / 迁移守卫矩阵 ----------
+
+func TestParseShadowList(t *testing.T) {
+	en := `Contents of shadow copy set ID: {aaaaaaaa-0000-0000-0000-000000000000}
+   Shadow Copy ID: {11111111-1111-1111-1111-111111111111}
+      creation time: 1/1/2024 10:00:00 AM
+   Shadow Copy ID: {22222222-2222-2222-2222-222222222222}
+      creation time: 2/2/2024 11:00:00 AM`
+	l := parseShadowList(en)
+	if len(l) != 2 || l[0].id != "{11111111-1111-1111-1111-111111111111}" || l[1].id != "{22222222-2222-2222-2222-222222222222}" {
+		t.Fatalf("英文解析错: %+v", l)
+	}
+	zh := `卷影副本集 ID 的内容: {aaaaaaaa-0000-0000-0000-000000000000}
+   卷影副本 ID: {33333333-3333-3333-3333-333333333333}
+      创建时间: 2024/3/3 9:00:00`
+	l = parseShadowList(zh)
+	if len(l) != 1 || l[0].id != "{33333333-3333-3333-3333-333333333333}" {
+		t.Fatalf("中文解析错: %+v", l)
+	}
+	if got := parseShadowList("No shadow copies found\r\n"); len(got) != 0 {
+		t.Fatalf("空输出应解析 0 条: %+v", got)
+	}
+	if got := parseShadowList(""); len(got) != 0 {
+		t.Fatalf("空字符串应解析 0 条")
+	}
+}
+
+func TestFileFingerprint(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.bin")
+	b := filepath.Join(dir, "b.bin")
+	c := filepath.Join(dir, "c.bin")
+	payload := bytes.Repeat([]byte("xyz123"), 3000) // ~18KB
+	os.WriteFile(a, payload, 0o644)
+	os.WriteFile(b, append([]byte(nil), payload...), 0o644)
+	os.WriteFile(c, append([]byte("DIFF"), payload[4:]...), 0o644)
+
+	fa, ok := fileFingerprint(a, int64(len(payload)))
+	if !ok {
+		t.Fatal("a 指纹失败")
+	}
+	fb, _ := fileFingerprint(b, int64(len(payload)))
+	if fa != fb {
+		t.Fatal("同内容指纹应相同")
+	}
+	fc, _ := fileFingerprint(c, int64(len(payload)))
+	if fa == fc {
+		t.Fatal("不同内容指纹应不同")
+	}
+	if _, ok := fileFingerprint(filepath.Join(dir, "none.bin"), 100); ok {
+		t.Fatal("不存在文件应返回 false")
+	}
+}
+
+func TestDupCollectGroups(t *testing.T) {
+	root := t.TempDir()
+	payload := bytes.Repeat([]byte("D"), 4096)
+	os.WriteFile(filepath.Join(root, "m1.bin"), payload, 0o644)
+	os.WriteFile(filepath.Join(root, "m2.bin"), payload, 0o644)               // 与 m1 重复
+	os.WriteFile(filepath.Join(root, "u.bin"), bytes.Repeat([]byte("U"), 4096), 0o644) // 同尺寸不同内容
+	os.WriteFile(filepath.Join(root, "small.bin"), []byte("tiny"), 0o644)
+	sub := filepath.Join(root, "sub")
+	os.Mkdir(sub, 0o755)
+	os.WriteFile(filepath.Join(sub, "m3.bin"), payload, 0o644) // 第三份在子目录
+
+	bySize := map[int64][]string{}
+	dupCollect(root, "", 100, bySize)
+	groups := dupGroups(bySize)
+	if len(groups) != 1 || len(groups[0]) != 3 {
+		t.Fatalf("应 1 组 3 份: %+v", groups)
+	}
+	// minSize 抬高后小文件不收集
+	bySize = map[int64][]string{}
+	dupCollect(root, "", 1<<20, bySize)
+	if len(dupGroups(bySize)) != 0 {
+		t.Fatal("minSize 过滤失效")
+	}
+}
+
+func TestDupCollectSkipsStoreAndReparse(t *testing.T) {
+	root := t.TempDir()
+	payload := bytes.Repeat([]byte("S"), 4096)
+	// storeRoot 前缀命中：不进入
+	store := filepath.Join(root, "store")
+	os.MkdirAll(filepath.Join(store, "bk"), 0o755)
+	os.WriteFile(filepath.Join(store, "bk", "x.bin"), payload, 0o644)
+	// junction 目录：不进入
+	real := filepath.Join(root, "real")
+	os.Mkdir(real, 0o755)
+	os.WriteFile(filepath.Join(real, "y.bin"), payload, 0o644)
+	link := filepath.Join(root, "link")
+	os.Mkdir(link, 0o755)
+	if _, err := junction.Create(link, real); err != nil {
+		t.Skip("junction 不可用:", err)
+	}
+	bySize := map[int64][]string{}
+	dupCollect(root, strings.ToLower(store), 100, bySize)
+	for _, ps := range bySize {
+		for _, p := range ps {
+			if strings.HasPrefix(strings.ToLower(p), strings.ToLower(store)) {
+				t.Fatal("storeRoot 未跳过")
+			}
+			if strings.HasPrefix(strings.ToLower(p), strings.ToLower(link)) {
+				t.Fatal("junction 未跳过")
+			}
+		}
+	}
+}
+
+func TestGuardMigOKMatrix(t *testing.T) {
+	cases := []struct {
+		name string
+		it   model.ScanItem
+		want bool // true=放行
+	}{
+		{"locked", model.ScanItem{State: "locked", LockedBy: []string{"app.exe"}, Path: `C:\x`}, false},
+		{"migrated", model.ScanItem{State: "migrated", Path: `C:\x`}, false},
+		{"noMigrate", model.ScanItem{State: "active", NoMigrate: true, Path: `C:\x`}, false},
+		{"registry", model.ScanItem{State: "active", Registry: true, Path: `reg:HKCU\Software\x`}, true},
+	}
+	for _, c := range cases {
+		_, err := guardMigOK(c.it)
+		if (err == nil) != c.want {
+			t.Fatalf("%s: want pass=%v got err=%v", c.name, c.want, err)
+		}
+	}
+}
+
+func TestGuardMigOKJunctionAncestor(t *testing.T) {
+	root := t.TempDir()
+	real := filepath.Join(root, "real")
+	os.MkdirAll(filepath.Join(real, "child"), 0o755)
+	link := filepath.Join(root, "link")
+	os.Mkdir(link, 0o755)
+	if _, err := junction.Create(link, real); err != nil {
+		t.Skip("junction 不可用:", err)
+	}
+	// 项路径位于 junction 之下 → 父链含 reparse → 拒绝
+	it := model.ScanItem{State: "active", Path: filepath.Join(link, "child")}
+	if _, err := guardMigOK(it); err == nil {
+		t.Fatal("junction 祖先应被拒")
+	}
+	// 普通路径 → 放行
+	it2 := model.ScanItem{State: "active", Path: filepath.Join(real, "child")}
+	if _, err := guardMigOK(it2); err != nil {
+		t.Fatal("普通路径被误拒:", err)
 	}
 }
