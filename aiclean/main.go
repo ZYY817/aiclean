@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/md5"
 	_ "embed"
 	"encoding/binary"
@@ -10,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -842,6 +844,146 @@ func scanItems(_ ...any) (any, error) {
 	}
 	scanMu.Unlock()
 	return map[string]any{"items": items, "rulesPath": src, "count": len(items), "cancelled": cancelled}, nil
+}
+
+// driveUsage: JS `await driveUsage({drives})` → 各盘顶层目录占用排行。
+// 纯统计项（reportOnly → 落"仅统计"组，不可勾选不可删）。单目录遍历有文件数
+// 上限，超了标 ≥；跳过系统目录/迁移目标/reparse，随时可取消。
+func driveUsage(a ...any) (any, error) {
+	scanMu.Lock()
+	if scanning {
+		scanMu.Unlock()
+		return map[string]any{"items": []any{}, "busy": true}, nil
+	}
+	scanning = true
+	scanMu.Unlock()
+	defer func() { scanMu.Lock(); scanning = false; scanMu.Unlock() }()
+
+	dl := driveLettersArg(a)
+	storeRoot := ""
+	if s, e := mustStore(); e == nil {
+		storeRoot = s.Root
+	}
+	skipLow := skipLowOf(dl, storeRoot)
+	scanner.ResetCancel()
+	stop := startHeartbeat()
+	defer close(stop)
+
+	var items []model.ScanItem
+	for _, root := range hunterRoots(dl, []string{`C:\`}) {
+		if scanner.Cancelled() {
+			break
+		}
+		ents, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		var loose int64
+		var dirs []model.ScanItem
+		for _, en := range ents {
+			p := filepath.Join(root, en.Name())
+			if !en.IsDir() {
+				if fi, e := en.Info(); e == nil {
+					loose += fi.Size()
+				}
+				continue
+			}
+			if fileIsReparse(p) || underAny(strings.ToLower(p), skipLow) {
+				continue
+			}
+			sz, nf, trunc := dirSizeScan(p, 200_000)
+			note := "顶层目录占用"
+			if trunc {
+				note = "顶层目录占用（≥：文件太多，统计到上限提前截止）"
+			}
+			dirs = append(dirs, model.ScanItem{
+				RuleID: "drive-usage", App: "占用排行", Dir: root, Path: p,
+				Size: sz, Files: nf, Note: note,
+				Risk: "review", RiskTxt: "待确认", Action: "none",
+				StatusTxt: "仅统计", State: "active", Category: "usage",
+				ReportOnly: true,
+			})
+			if scanner.Cancelled() {
+				break
+			}
+		}
+		if loose > 0 {
+			dirs = append(dirs, model.ScanItem{
+				RuleID: "drive-usage", App: "占用排行", Dir: root, Path: root + "（根目录散文件）",
+				Size: loose, Note: "根目录下不属于任何文件夹的散文件合计",
+				Risk: "review", RiskTxt: "待确认", Action: "none",
+				StatusTxt: "仅统计", State: "active", Category: "usage", ReportOnly: true,
+			})
+		}
+		sort.Slice(dirs, func(i, j int) bool { return dirs[i].Size > dirs[j].Size })
+		if len(dirs) > 40 {
+			dirs = dirs[:40]
+		}
+		items = append(items, dirs...)
+	}
+	cancelled := scanner.Cancelled()
+	scanMu.Lock()
+	for _, it := range items {
+		lastScan[normPath(it.Path)] = it
+	}
+	scanMu.Unlock()
+	return map[string]any{"items": items, "count": len(items), "cancelled": cancelled}, nil
+}
+
+// dirSizeScan 统计目录总大小：文件数超 maxFiles 提前截断（truncated=true）、
+// 不跟随 reparse/junction、可被 cancelScan 中断。
+func dirSizeScan(root string, maxFiles int64) (sz, files int64, truncated bool) {
+	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if scanner.Cancelled() || files >= maxFiles {
+			return fs.SkipAll
+		}
+		if d.IsDir() {
+			if p != root && fileIsReparse(p) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if fi, e := d.Info(); e == nil {
+			sz += fi.Size()
+		}
+		files++
+		return nil
+	})
+	truncated = files >= maxFiles
+	return
+}
+
+// makeRestorePoint: JS `await makeRestorePoint()` → 批量删除前创建系统还原点。
+// Checkpoint-Computer 有 24h 限流（当天建过会失败）——失败原因如实透传给前端，
+// 绝不假装成功。
+func makeRestorePoint(a ...any) (any, error) {
+	if !isAdmin() {
+		return map[string]any{"ok": false, "error": "创建还原点需要管理员身份"}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+	o, err := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command",
+		`Checkpoint-Computer -Description "AIClean 批量清理前" -RestorePointType MODIFY_SETTINGS`).CombinedOutput()
+	if ctx.Err() == context.DeadlineExceeded {
+		return map[string]any{"ok": false, "error": "创建还原点超时（3 分钟）"}, nil
+	}
+	if err != nil {
+		msg := strings.TrimSpace(string(o))
+		if len(msg) > 160 {
+			msg = msg[:160]
+		}
+		if msg == "" {
+			msg = err.Error()
+		}
+		return map[string]any{"ok": false, "error": "还原点创建失败（可能当天已创建过，或系统还原未开启）：" + msg}, nil
+	}
+	if s, e := mustStore(); e == nil {
+		s.LogApp("restore", "系统还原点", "Checkpoint-Computer", 0, true, "批量删除前自动创建")
+	}
+	return map[string]any{"ok": true}, nil
 }
 
 // deepScanNow: JS `await deepScanNow()` → 数据页"深度扫描"按钮：
@@ -2359,6 +2501,8 @@ func main() {
 	bind(w, "relaunchElevated", relaunchElevated)
 	bind(w, "findBigFiles", findBigFiles)
 	bind(w, "findDupFiles", findDupFiles)
+	bind(w, "driveUsage", driveUsage)
+	bind(w, "makeRestorePoint", makeRestorePoint)
 	bind(w, "ignoreItem", ignoreItem)
 	bind(w, "unignoreItem", unignoreItem)
 	bind(w, "unignoreAll", unignoreAll)

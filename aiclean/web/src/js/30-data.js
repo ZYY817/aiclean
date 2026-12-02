@@ -80,7 +80,7 @@ function drawData() {
   const q = $('#d-q'), hadFocus = q && document.activeElement === q;
   const dupG = new Set(); ST.bigfiles.forEach(x => x.dupGroup && dupG.add(x.dupGroup));
   $('#d-bar').innerHTML = chips.map(c => `<button class="fchip ${Data.filter === c[0] ? 'on' : ''}" data-f="${c[0]}">${c[0] === 'all' || c[0] === 'moved' ? '' : `<span class="sq cell c-${c[0]}"></span>`}${c[1]}<small class="n">${c[2]}</small></button>`).join('') +
-    `<span class="sp"></span><button class="btn sm" data-a="deep">深度扫描</button><button class="btn sm" data-a="dup">重复文件</button><button class="btn sm" data-a="findbig">${bigN ? '重新查找大文件' : '查找大文件'}</button>${Data.filter === 'big' && dupG.size ? `<button class="btn sm" data-a="dedupe">智能去重：每组留最新</button>` : ''}<input class="search" id="d-q" placeholder="搜索应用或路径" spellcheck="false" value="${esc(Data.q)}">`;
+    `<span class="sp"></span><button class="btn sm" data-a="deep">深度扫描</button><button class="btn sm" data-a="dup">重复文件</button><button class="btn sm" data-a="findbig">${bigN ? '重新查找大文件' : '查找大文件'}</button><button class="btn sm" data-a="usage">占用排行</button>${Data.filter === 'big' && dupG.size ? `<button class="btn sm" data-a="dedupe">智能去重：每组留最新</button>` : ''}<input class="search" id="d-q" placeholder="搜索应用或路径" spellcheck="false" value="${esc(Data.q)}">`;
   if (hadFocus) { const n = $('#d-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
   drawRows();
 }
@@ -203,6 +203,7 @@ async function onDataClick(e) {
     else if (act === 'rb' && it) rollbackFlow(it);
     else if (act === 'fb' && it) finishBakFlow(it);
     else if (act === 'findbig') runFindBig();
+    else if (act === 'usage') runDriveUsage();
     else if (act === 'deep') runDeepScan();
     else if (act === 'dup') runDupFiles();
     else if (act === 'ig' && it) ignoreFlow(it);
@@ -228,23 +229,34 @@ async function quarantineFlow(list) {
   list = list.filter(x => ['clean', 'rev', 'big'].includes(kindOf(x)) && !needsPrune(x)); if (!list.length) return;
   const risky = list.filter(x => kindOf(x) === 'rev' || kindOf(x) === 'big'), total = sum(list, x => x.size);
   const names = list.slice(0, 6).map(x => `<div class="li wait"><span class="ic"></span><div><b>${esc(x.app)}</b><small class="mono">${esc(x.path)}</small></div><span class="r n">${fmt(x.size)}</span></div>`).join('') + (list.length > 6 ? `<div class="li wait"><span class="ic"></span><div>还有 ${list.length - 6} 项</div><span class="r"></span></div>` : '');
+  /* 可选先建还原点：只有管理员模式提供；勾选记录在 onConfirm 里（关窗前读框） */
+  let wantRp = false;
   const ok = await confirmDlg({
     title: `永久删除这 ${list.length} 项？`,
     sub: `共 ${fmt(total)}。删除后立刻腾出 C 盘空间，但无法恢复。`,
-    body: (risky.length ? `<div class="callout warn">其中 ${risky.length} 项是“待确认”数据，可能是你还在用的东西（比如模型文件、聊天记录）。删除后找不回来，请确认不需要了再继续。</div>` : '<div class="callout">这些都是缓存，应用下次需要时会自动重建。</div>') + `<div class="list">${names}</div>`,
+    body: (risky.length ? `<div class="callout warn">其中 ${risky.length} 项是“待确认”数据，可能是你还在用的东西（比如模型文件、聊天记录）。删除后找不回来，请确认不需要了再继续。</div>` : '<div class="callout">这些都是缓存，应用下次需要时会自动重建。</div>') + `<div class="list">${names}</div>` +
+      (ST.elevated ? `<label style="display:flex;gap:8px;align-items:center;margin-top:10px;cursor:pointer"><input type="checkbox" id="qf-rp" ${risky.length ? 'checked' : ''}><span style="font-size:13px">删除前先创建系统还原点（更保险，约半分钟到两分钟）</span></label>` : ''),
     okText: '按住，永久删除', hold: true, danger: risky.length > 0,
+    onConfirm(d) { const c = $('#qf-rp', d); wantRp = !!(c && c.checked); },
   });
   if (!ok) return;
   if (ST.op) return toast('有操作正在进行，请稍候');
   ST.op = 'clean';
-  let res;
+  let res, rpErr = '';
   try {
     const d = Dlg.open(`<h3>正在清理</h3><div class="sub" id="qf-sub">准备中…</div><div class="body"></div><div class="foot"></div>`, { onEsc() {} });
     Dlg.locked = true;
     try {
-      res = await cleanItems(list, (i, n, it) => { const s = $('#qf-sub', d); if (s) s.textContent = `${i + 1} / ${n} · ${it.app}（大文件夹可能要等一会儿）`; });
+      const s = $('#qf-sub', d);
+      if (wantRp) {
+        if (s) s.textContent = '正在创建系统还原点…';
+        const rp = await go('makeRestorePoint');
+        if (!rp.ok) rpErr = rp.error || '未知原因';
+      }
+      if (!rpErr) res = await cleanItems(list, (i, n, it) => { const s2 = $('#qf-sub', d); if (s2) s2.textContent = `${i + 1} / ${n} · ${it.app}（大文件夹可能要等一会儿）`; });
     } finally { Dlg.locked = false; Dlg.close(); }
   } finally { ST.op = null; }
+  if (rpErr) { toast('还原点创建失败，已取消删除：' + humanErr(rpErr)); return; }
   if (!res) return;
   res.ok.forEach(x => Data.sel.delete(x.path)); if (res.ok.some(x => x.path === Data.open)) Data.open = '';
   RENDER[ST.page] && RENDER[ST.page]();
@@ -481,6 +493,29 @@ async function runFindBig() {
   RENDER[ST.page] && RENDER[ST.page]();
   const dupN = ST.bigfiles.filter(x => x.dup).length;
   toast(ST.bigfiles.length ? `找到 ${ST.bigfiles.length} 个超大文件，共 ${fmt(sum(ST.bigfiles, x => x.size))}${dupN ? `，其中 ${dupN} 个疑似重复` : ''}${cancelledNote(r)}` : '没有发现 ≥300MB 的散落大文件');
+}
+
+/* ---------- 占用排行：各盘顶层目录谁最大（纯统计，不可删） ---------- */
+async function runDriveUsage() {
+  if (ST.op) return toast('有操作正在进行，请稍候');
+  const drives = await pickDrivesDlg('占用排行', '选择要统计的盘——列出顶层目录谁占了最多空间。<b>纯统计，不会动任何东西。</b><br>巨型目录统计到文件数上限会标「≥」，随时可取消。');
+  if (!drives) return;
+  ST.op = 'usage';
+  let r;
+  try {
+    const sd = scanDlg('占用排行', `正在统计 ${drives.join(' / ')} 盘顶层目录的大小…<br>比深扫快一些，但 C:\\Windows 这类大目录也要点时间。`);
+    Dlg.locked = true;
+    try { r = await go('driveUsage', { drives }); } finally { sd.done(); Dlg.locked = false; Dlg.close(); }
+  } finally { ST.op = null; }
+  if (!r || !Array.isArray(r.items)) { toast('统计失败：' + humanErr(r && r.error)); return; }
+  /* 重跑时先清掉被扫盘的旧排行项，再并入新结果（同盘目录大小会变） */
+  const dset = new Set(drives);
+  ST.items = ST.items.filter(x => x.ruleId !== 'drive-usage' || !dset.has((x.dir || '').slice(0, 1)));
+  const fresh = r.items.filter(x => x && x.path);
+  ST.items = ST.items.concat(fresh);
+  if (fresh.length) Data.filter = 'stat';
+  RENDER[ST.page] && RENDER[ST.page]();
+  toast(fresh.length ? `占用排行出来了：${fresh.length} 个顶层目录，共 ${fmt(sum(fresh, x => x.size))}${cancelledNote(r)}` : '没有统计到顶层目录');
 }
 
 /* ---------- 深度扫描：规则之外的全盘噪声（空文件夹/垃圾文件/失效快捷方式/卸载残留） ---------- */

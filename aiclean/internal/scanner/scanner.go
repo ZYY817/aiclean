@@ -468,6 +468,7 @@ func ScanDeepRoots(rules []model.Rule, roots []string, extraSkip []string, wantO
 	out := DeepScan(ex, roots)
 	if wantOrphan {
 		out = append(out, OrphanScan(ex, nil)...)
+		out = append(out, ProgFilesOrphans(ex)...)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Size > out[j].Size })
 	return out

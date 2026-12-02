@@ -48,8 +48,8 @@ window.__aicDone = (id, payload) => {
 /* 各桥调用的超时：默认 90s；长操作（扫描/迁移/删除大目录/大文件猎取）给 10 分钟。
    有进度回调的操作按"闲置超时"算——__aicProg 每次推送都把计时归零，
    几十 GB 的迁移不会因为总时长超限被误杀；只有后端真挂死（没进度也没结果）才超时。 */
-const GO_TIMEOUTS = { scanItems: 600000, findBigFiles: 600000, findDupFiles: 600000, deepScanNow: 600000, migrateItem: 600000, rollbackMigration: 600000, autoCleanNow: 600000, deleteItem: 600000, pruneItem: 600000, finishMigration: 600000, restoreItem: 300000, purgeItem: 300000 };
-const PROG_OPS = { scanItems: 1, migrateItem: 1, findBigFiles: 1, findDupFiles: 1, deepScanNow: 1, rollbackMigration: 1, deleteItem: 1, pruneItem: 1, finishMigration: 1 };
+const GO_TIMEOUTS = { scanItems: 600000, findBigFiles: 600000, findDupFiles: 600000, deepScanNow: 600000, driveUsage: 600000, migrateItem: 600000, rollbackMigration: 600000, autoCleanNow: 600000, deleteItem: 600000, pruneItem: 600000, finishMigration: 600000, restoreItem: 300000, purgeItem: 300000, makeRestorePoint: 300000 };
+const PROG_OPS = { scanItems: 1, migrateItem: 1, findBigFiles: 1, findDupFiles: 1, deepScanNow: 1, driveUsage: 1, rollbackMigration: 1, deleteItem: 1, pruneItem: 1, finishMigration: 1 };
 async function go(name, ...args) {
   if (typeof window[name] !== 'function') return { ok: false, error: '后端接口不可用：' + name };
   try {
@@ -295,15 +295,16 @@ const Dlg = {
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && Dlg.onEsc && !Dlg.locked) Dlg.onEsc(); });
 document.addEventListener('pointerdown', e => { if (e.target.id === 'dlg-root' && Dlg.onEsc && !Dlg.locked) Dlg.onEsc(); });
 
-/* 确认弹窗：返回 Promise<boolean>。hold=true 时主按钮需要按住 */
-function confirmDlg({ title, sub, body, okText, cancelText, hold, danger }) {
+/* 确认弹窗：返回 Promise<boolean>。hold=true 时主按钮需要按住；
+   onConfirm(d) 在按住完成的瞬间、关窗前调用——返回 false 中止确认不关窗（读复选框/拦一道用） */
+function confirmDlg({ title, sub, body, okText, cancelText, hold, danger, onConfirm }) {
   return new Promise(res => {
     const d = Dlg.open(`<h3>${esc(title)}</h3>${sub ? `<div class="sub">${sub}</div>` : ''}<div class="body">${body || ''}</div>
       <div class="foot"><button class="btn" data-x>${esc(cancelText || '取消')}</button>
       <button class="hold ${hold ? '' : 'plain'} ${danger ? 'danger' : ''}" data-ok><span class="holdt">${esc(okText || '确定')}</span><span class="pips"></span></button></div>`,
       { onEsc: () => { Dlg.close(); res(false); } });
     $('[data-x]', d).onclick = () => { Dlg.close(); res(false); };
-    makeHold($('[data-ok]', d), () => { Dlg.close(); res(true); }, 900);
+    makeHold($('[data-ok]', d), () => { if (onConfirm && onConfirm(d) === false) return; Dlg.close(); res(true); }, 900);
   });
 }
 function infoDlg({ title, sub, body, okText }) {

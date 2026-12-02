@@ -16,7 +16,8 @@ import (
 // 对不上号的目录报"疑似残留"。全部 review 级，逐项确认才删——目录名对不上
 // 不代表没用（便携软件/手动建的目录），所以永进一键清理。
 
-const orphanMinSize = 1 << 20 // ≥1MB 才值得报
+const orphanMinSize = 1 << 20     // ≥1MB 才值得报
+const progOrphanMinSize = 10 << 20 // Program Files 残留阈值高一档：小残留不值得报
 
 // 永不判残留的目录名（系统组件/驱动/运行库/平台目录）
 var orphanWhitelist = map[string]bool{
@@ -164,12 +165,91 @@ func matchInstalled(dir string, inst map[string]bool) bool {
 	return false
 }
 
+// progFilesPrefixes Program Files 顶层永不判残留的目录名前缀（系统组件/运行时/平台）
+var progFilesPrefixes = []string{
+	"common files", "dotnet", "internet explorer", "iis", "msbuild",
+	"microsoft", "modifiablewindowsapps", "openssh", "powershell",
+	"reference assemblies", "uninstall information", "windows", "xbox",
+}
+
+// hasSelfUninstaller 目录顶层自带卸载器（unins*/uninstall*.exe）→ 仍是正常安装形态，
+// 不判残留（没注册表条目的便携/绿色软件也一样保下来）。
+func hasSelfUninstaller(dir string) bool {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, en := range ents {
+		if en.IsDir() {
+			continue
+		}
+		n := strings.ToLower(en.Name())
+		if (strings.HasPrefix(n, "unins") || strings.HasPrefix(n, "uninstall")) &&
+			(strings.HasSuffix(n, ".exe") || strings.HasSuffix(n, ".bat")) {
+			return true
+		}
+	}
+	return false
+}
+
+// ProgFilesOrphans Program Files / Program Files (x86) 顶层疑似卸载残留。
+// 判定比 AppData 残留更严三重门：未注册 + 无自带卸载器 + ≥10MB，且系统前缀目录
+// 一律不碰。便携软件误报面仍在——提示语写明，全部 review 级逐项确认。
+func ProgFilesOrphans(exclude map[string]bool) []model.ScanItem {
+	pfs := []string{os.Getenv("PROGRAMFILES"), os.Getenv("PROGRAMFILES(X86)")}
+	inst := installedSet()
+	var out []model.ScanItem
+	for _, root := range pfs {
+		if root == "" {
+			continue
+		}
+		ents, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, en := range ents {
+			if !en.IsDir() {
+				continue
+			}
+			p := filepath.Join(root, en.Name())
+			low := strings.ToLower(en.Name())
+			skip := exclude[normPath(p)] || isReparsePath(p) || orphanWhitelist[low] || hasSelfUninstaller(p)
+			for _, pre := range progFilesPrefixes {
+				if skip || strings.HasPrefix(low, pre) {
+					skip = true
+					break
+				}
+			}
+			if skip || matchInstalled(normName(en.Name()), inst) {
+				continue
+			}
+			size, files := dirStatCapN(p, 3000, progOrphanMinSize*8)
+			if size < progOrphanMinSize {
+				continue
+			}
+			out = append(out, model.ScanItem{
+				RuleID: "deep-orphan", App: "深度扫描", Dir: root, Path: p,
+				Size: size, Files: files,
+				Note: "疑似已卸载残留（Program Files 顶层、未注册且无卸载器；也可能是便携软件，删前确认不再使用）",
+				Risk: "review", RiskTxt: "待确认", Action: "none",
+				StatusTxt: "需确认", State: "active", Category: "deep",
+				CanMigrate: true,
+			})
+		}
+	}
+	return out
+}
+
 // dirStatCap 快速统计目录大小：达到 8×orphanMinSize 或 capFiles 早退——
 // 残留检测只需要"够不够大"，尺寸报下限即可，巨型目录不全量遍历
 func dirStatCap(root string, capFiles int) (size, files int64) {
+	return dirStatCapN(root, capFiles, orphanMinSize*8)
+}
+
+func dirStatCapN(root string, capFiles int, maxSize int64) (size, files int64) {
 	type e struct{ p string }
 	stack := []e{{root}}
-	for len(stack) > 0 && files < int64(capFiles) && size < orphanMinSize*8 {
+	for len(stack) > 0 && files < int64(capFiles) && size < maxSize {
 		cur := stack[len(stack)-1].p
 		stack = stack[:len(stack)-1]
 		if isReparsePath(cur) {
