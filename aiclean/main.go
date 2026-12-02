@@ -503,18 +503,29 @@ func markBigDups(items []model.ScanItem) {
 		bySize[it.Size] = append(bySize[it.Size], i)
 	}
 	fp := fileFingerprint
+	nextG := 0
 	for _, idxs := range bySize {
 		if len(idxs) < 2 {
 			continue
 		}
-		seen := map[string]bool{}
+		first := map[string]int{}
+		grpOf := map[string]int{}
 		for _, i := range idxs {
-			if h, ok := fp(items[i].Path, items[i].Size); ok {
-				if seen[h] {
-					items[i].Dup = true
-				} else {
-					seen[h] = true
-				}
+			h, ok := fp(items[i].Path, items[i].Size)
+			if !ok {
+				continue
+			}
+			if g, ok := grpOf[h]; ok {
+				items[i].Dup = true
+				items[i].DupGroup = g
+			} else if f0, ok := first[h]; ok {
+				nextG++
+				grpOf[h] = nextG
+				items[f0].DupGroup = nextG // 首份也进组（不标 Dup，保持"原件"语义）
+				items[i].Dup = true
+				items[i].DupGroup = nextG
+			} else {
+				first[h] = i
 			}
 		}
 	}
@@ -595,7 +606,9 @@ func findDupFiles(_ ...any) (any, error) {
 	}
 	dupCollect(`C:\Users\Public`, storeRoot, minSize, bySize)
 	var out []model.ScanItem
+	gid := 0
 	for _, grp := range dupGroups(bySize) {
+		gid++
 		n := len(grp)
 		for _, p := range grp {
 			fi, e := os.Stat(p)
@@ -607,7 +620,7 @@ func findDupFiles(_ ...any) (any, error) {
 				Size: fi.Size(), Files: 1, LastMod: fi.ModTime().Format("2006-01-02"),
 				Risk: "review", RiskTxt: "疑似重复", Action: "clean", State: "active",
 				StatusTxt: fmt.Sprintf("疑似重复：同尺寸同指纹共 %d 份", n),
-				Big: true, Dup: true, Heuristic: true,
+				Big: true, Dup: true, DupGroup: gid, Heuristic: true,
 			})
 		}
 	}

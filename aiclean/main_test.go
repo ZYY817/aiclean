@@ -295,6 +295,13 @@ func TestMarkBigDups(t *testing.T) {
 	if items[2].Dup {
 		t.Fatal("different content wrongly marked dup")
 	}
+	// 组号：同组文件共享 dupGroup，第一份也进组；不同内容无组号
+	if items[0].DupGroup == 0 || items[0].DupGroup != items[1].DupGroup {
+		t.Fatalf("dup pair 未共享组号: g0=%d g1=%d", items[0].DupGroup, items[1].DupGroup)
+	}
+	if items[2].DupGroup != 0 {
+		t.Fatal("独立文件不应有组号")
+	}
 }
 
 // ---------- 排程参数规范化 ----------

@@ -25,6 +25,7 @@ type ScanItem struct {
 	Special        string   `json:"special,omitempty"`      // 特殊操作: recycleBin|winUpdate|hiberOff|winsxsClean|vssClean
 	Big            bool     `json:"big,omitempty"`          // 大文件猎手命中的散文件
 	Dup            bool     `json:"dup,omitempty"`          // 疑似重复文件（尺寸+指纹一致）
+	DupGroup       int      `json:"dupGroup,omitempty"`     // 重复组号：同组文件内容相同（0=不属于任何组）
 	ReportOnly     bool     `json:"reportOnly,omitempty"`   // 汇总目录（显示尺寸已扣除子项）
 	NoMigrate      bool     `json:"noMigrate,omitempty"`    // 禁止迁移（云同步根/shell 已知文件夹/程序本体）
 	Heuristic      bool     `json:"heuristic,omitempty"`    // 启发式按名字发现的子目录（不进定时自动清理）

@@ -1,5 +1,5 @@
 /* ===== 30-data · 数据页：筛选 / 搜索 / 勾选 / 清理 / 迁移 ===== */
-const Data = { filter: 'all', q: '', sort: 'size', dir: -1, sel: new Set(), open: '', built: false };
+const Data = { filter: 'all', q: '', sort: 'size', dir: -1, sel: new Set(), open: '', built: false, lastCk: -1 };
 const WHY = {
   clean: '这是缓存，删除后应用会在需要时自动重建，可以放心清理。',
   mig: '这是你的数据，不建议删除。迁移会把它搬到其他磁盘，并在原位置留一个链接，应用照常使用。',
@@ -25,7 +25,7 @@ RENDER.data = function (arg) {
       <div class="batch" id="d-batch"></div></div>`;
     Data.built = true;
     el.addEventListener('click', onDataClick);
-    el.addEventListener('input', e => { if (e.target.id === 'd-q') { Data.q = e.target.value; drawRows(); } });
+    el.addEventListener('input', e => { if (e.target.id === 'd-q') { Data.q = e.target.value; Data.lastCk = -1; drawRows(); } });
   }
   drawData();
 };
@@ -39,9 +39,20 @@ function visibleItems() {
   return a;
 }
 const findIt = p => ST.items.find(x => x.path === p) || ST.bigfiles.find(x => x.path === p);
+/* 智能去重：按 dupGroup 分组，每组保留"最近修改"最新的一份，返回应删除的路径集 */
+function dedupePick(list) {
+  const groups = {};
+  list.forEach(x => { if (x.dupGroup) (groups[x.dupGroup] = groups[x.dupGroup] || []).push(x); });
+  const out = [];
+  Object.values(groups).forEach(g => {
+    g.sort((x, y) => (y.lastMod || '').localeCompare(x.lastMod || ''));
+    g.slice(1).forEach(x => out.push(x.path));
+  });
+  return out;
+}
 /* 批量勾选准入：特殊项（回收站/休眠）和超大文件只放行"行内单独确认"，
    不进批量——避免它们藏在"还有 N 项"的折叠里被一次确认带走 */
-const selectable = it => { const k = kindOf(it); return !it.reportOnly && !it.needsAdmin && !needsPrune(it) && !it.special && !it.big && (k === 'clean' || k === 'mig' || k === 'rev'); };
+const selectable = it => { const k = kindOf(it); return !it.reportOnly && !it.needsAdmin && !needsPrune(it) && !it.special && (k === 'clean' || k === 'mig' || k === 'rev' || k === 'big'); };
 
 function drawData() {
   const s = summary();
@@ -57,8 +68,9 @@ function drawData() {
   if (s.k.moved.n) chips.push(['moved', KINDS.moved.name, s.k.moved.n]);
   if (!chips.some(c => c[0] === Data.filter)) Data.filter = 'all';
   const q = $('#d-q'), hadFocus = q && document.activeElement === q;
+  const dupG = new Set(); ST.bigfiles.forEach(x => x.dupGroup && dupG.add(x.dupGroup));
   $('#d-bar').innerHTML = chips.map(c => `<button class="fchip ${Data.filter === c[0] ? 'on' : ''}" data-f="${c[0]}">${c[0] === 'all' || c[0] === 'moved' ? '' : `<span class="sq cell c-${c[0]}"></span>`}${c[1]}<small class="n">${c[2]}</small></button>`).join('') +
-    `<span class="sp"></span><button class="btn sm" data-a="deep">深度扫描</button><button class="btn sm" data-a="dup">重复文件</button><button class="btn sm" data-a="findbig">${bigN ? '重新查找大文件' : '查找大文件'}</button><input class="search" id="d-q" placeholder="搜索应用或路径" spellcheck="false" value="${esc(Data.q)}">`;
+    `<span class="sp"></span><button class="btn sm" data-a="deep">深度扫描</button><button class="btn sm" data-a="dup">重复文件</button><button class="btn sm" data-a="findbig">${bigN ? '重新查找大文件' : '查找大文件'}</button>${Data.filter === 'big' && dupG.size ? `<button class="btn sm" data-a="dedupe">智能去重：每组留最新</button>` : ''}<input class="search" id="d-q" placeholder="搜索应用或路径" spellcheck="false" value="${esc(Data.q)}">`;
   if (hadFocus) { const n = $('#d-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
   drawRows();
 }
@@ -73,7 +85,7 @@ function rowHTML(it, max) {
     <button class="ck ${on ? 'on' : ''}" data-a="ck" ${selectable(it) ? '' : 'disabled'} aria-label="选择">${CHECK}</button>
     <span class="sq cell c-${k === 'moved' ? 'free' : k}"></span>
     <span class="app">${esc(it.app)}<small>${esc(it.dir || baseName(it.path))}</small></span>
-    <span class="note">${it.dup ? `<b style="color:var(--warn)">可能重复</b> · ` : ''}${esc(it.note || (it.big ? '大文件猎手找到的单个超大文件' : ''))}</span>
+    <span class="note">${it.dupGroup ? `<b style="color:var(--warn)">重复组#${it.dupGroup}${it.dup ? '' : '·建议保留'}</b> · ` : it.dup ? `<b style="color:var(--warn)">可能重复</b> · ` : ''}${esc(it.note || (it.big ? '大文件猎手找到的单个超大文件' : ''))}</span>
     <span class="mod n">${esc(it.lastMod || '–')}</span>
     <span class="size n">${k === 'moved' ? (mv && mv.size ? fmt(mv.size) + '<small style="font-weight:400">→' + (it.movedTo && it.movedTo[0] || '?') + '盘</small>' : it.movedTo ? `<small style="font-weight:400">已迁到 ${esc(it.movedTo[0])} 盘</small>` : '–') : fmt(it.size)}<span class="mini"><i style="width:${max ? Math.max(1.5, it.size / max * 100) : 0}%"></i></span></span>
     <span class="act">${act}</span></div>`;
@@ -108,7 +120,8 @@ function drawRows() {
     ['clean', 'mig', 'rev', 'stat', 'big', 'lock', 'moved'].forEach(k => {
       const g = list.filter(x => kindOf(x) === k); if (!g.length) return;
       const gsz = k === 'moved' ? sum(g, x => (ST.migs && ST.migs[x.path] && ST.migs[x.path].size) || 0) : sum(g, x => x.size);
-      h += `<div class="grp">${KINDS[k].name}<small class="n">${g.length} 项 · ${fmt(gsz)}${k === 'moved' ? ' 已迁出 C 盘' : ''} — ${KINDS[k].desc}</small></div>` + g.map(x => rowHTML(x, max)).join('');
+      const gp = g.filter(selectable), gOn = gp.length > 0 && gp.every(x => Data.sel.has(x.path));
+      h += `<div class="grp"><button class="ck gck ${gOn ? 'on' : ''}" data-a="g" data-k="${k}" ${gp.length ? '' : 'disabled'} aria-label="选择此类">${CHECK}</button>${KINDS[k].name}<small class="n">${g.length} 项 · ${fmt(gsz)}${k === 'moved' ? ' 已迁出 C 盘' : ''} — ${KINDS[k].desc}</small></div>` + g.map(x => rowHTML(x, max)).join('');
     });
   } else h += list.map(x => rowHTML(x, max)).join('');
   box.innerHTML = h + '<div class="pg-foot"></div>';
@@ -130,15 +143,40 @@ function drawBatch() {
 
 async function onDataClick(e) {
   const f = e.target.closest('[data-f]');
-  if (f) { Data.filter = f.dataset.f; Data.open = ''; Data.sel.clear(); drawData(); return; } // 切筛选清空勾选：批量条上的已选项必须看得见
+  if (f) { Data.filter = f.dataset.f; Data.open = ''; Data.sel.clear(); Data.lastCk = -1; drawData(); return; } // 切筛选清空勾选：批量条上的已选项必须看得见
   const a = e.target.closest('[data-a]'), tr = e.target.closest('.tr'), det = e.target.closest('.det');
   const item = p => findIt(p);
   if (a) {
     const act = a.dataset.a, it = tr ? item(tr.dataset.p) : det ? item(Data.open) : null;
-    if (act === 'ck' && it) { Data.sel.has(it.path) ? Data.sel.delete(it.path) : Data.sel.add(it.path); a.classList.toggle('on'); drawBatch(); syncAll(); }
+    if (act === 'ck' && it) {
+      const list = visibleItems().filter(selectable), i = list.findIndex(x => x.path === it.path);
+      if (e.shiftKey && Data.lastCk >= 0 && i >= 0 && Data.lastCk < list.length) {
+        // Shift 范围选：上次的勾选状态应用到整个区间
+        const on = !Data.sel.has(it.path);
+        for (let j = Math.min(i, Data.lastCk); j <= Math.max(i, Data.lastCk); j++) on ? Data.sel.add(list[j].path) : Data.sel.delete(list[j].path);
+        drawRows();
+      } else {
+        Data.sel.has(it.path) ? Data.sel.delete(it.path) : Data.sel.add(it.path);
+        a.classList.toggle('on'); drawBatch(); syncAll();
+      }
+      Data.lastCk = i;
+    }
     else if (act === 'all') { const p = visibleItems().filter(selectable), on = p.every(x => Data.sel.has(x.path)); p.forEach(x => on ? Data.sel.delete(x.path) : Data.sel.add(x.path)); drawRows(); }
     else if (act === 'none') { Data.sel.clear(); drawRows(); }
-    else if (act === 'sort-size' || act === 'sort-app') { const k = act.slice(5); if (Data.sort === k) Data.dir *= -1; else { Data.sort = k; Data.dir = k === 'size' ? -1 : 1; } drawRows(); }
+    else if (act === 'g') { // 组头勾选：整类切换
+      const g = visibleItems().filter(x => kindOf(x) === a.dataset.k && selectable(x));
+      if (!g.length) return;
+      const on = g.every(x => Data.sel.has(x.path));
+      g.forEach(x => on ? Data.sel.delete(x.path) : Data.sel.add(x.path));
+      drawRows();
+    }
+    else if (act === 'dedupe') { // 智能去重：每组保留最新修改的一份，其余全选
+      let n = 0;
+      dedupePick(visibleItems()).forEach(p => { if (!Data.sel.has(p)) { Data.sel.add(p); n++; } });
+      drawRows();
+      toast(n ? `已选 ${n} 份多余副本（每组保留最新修改的一份）` : '当前列表没有重复组');
+    }
+    else if (act === 'sort-size' || act === 'sort-app') { const k = act.slice(5); if (Data.sort === k) Data.dir *= -1; else { Data.sort = k; Data.dir = k === 'size' ? -1 : 1; } Data.lastCk = -1; drawRows(); }
     else if (act === 'reset') { Data.filter = 'all'; Data.q = ''; drawData(); }
     else if (act === 'rescan') doScan();
     else if (act === 'copy' && it) copyText(it.path);

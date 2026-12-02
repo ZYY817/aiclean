@@ -66,7 +66,7 @@ const tests = `
   t('sel lock',    selectable(it({ state: 'locked' })) === false);
   t('sel moved',   selectable(it({ state: 'migrated' })) === false);
   t('sel prune',   selectable(it({ action: 'clean', prunable: true })) === false);
-  t('sel big',     selectable(it({ big: true })) === false);        // 大文件只放行单独确认
+  t('sel big',     selectable(it({ big: true })) === true);         // 大文件可批量勾选（删除走按住确认）
   t('sel special', selectable(it({ action: 'clean', special: 'hiberOff' })) === false); // 特殊操作不进批量
   t('sel reportOnly', selectable(it({ action: 'clean', reportOnly: true })) === false); // 汇总目录禁勾选
 
@@ -110,6 +110,20 @@ const tests = `
   t('vis big filter', visibleItems().length === 1 && visibleItems()[0].path === 'C:\\\\big1');
   Data.filter = 'all';
   t('vis all+big', visibleItems().length === 7);
+
+  /* 重复组：dupGroup 标记 + dedupePick 智能去重（每组留最新一份） */
+  ST.bigfiles = [
+    it({ big: true, dup: true, dupGroup: 7, path: 'C:\\\\d1', lastMod: '2024-01-01', size: 100 }),
+    it({ big: true, dup: true, dupGroup: 7, path: 'C:\\\\d2', lastMod: '2024-06-01', size: 100 }),
+    it({ big: true, dupGroup: 7, path: 'C:\\\\d0', lastMod: '2025-01-01', size: 100 }),  // 原件（最新）
+    it({ big: true, path: 'C:\\\\solo', size: 200 })];
+  Data.filter = 'big';
+  const picks = dedupePick(visibleItems());
+  t('dedupe picks 2', picks.length === 2);
+  t('dedupe keeps newest', !picks.includes('C:\\\\d0'));
+  t('dedupe picks olds', picks.includes('C:\\\\d1') && picks.includes('C:\\\\d2'));
+  t('dedupe skips solo', !picks.includes('C:\\\\solo'));
+  Data.filter = 'all';
 
   /* rowHTML：reportOnly 行给「搬到其他盘」、绝不给「清理」；普通缓存给清理；已迁移给迁回 */
   const rhStat = rowHTML(it({ action: 'review', reportOnly: true, path: 'C:\\\\docs', app: '文档', size: 20 * GB }), 0);

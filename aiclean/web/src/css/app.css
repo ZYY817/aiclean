@@ -198,6 +198,7 @@ input{font:inherit;color:inherit}
 .thead .srt{cursor:pointer}
 .thead .srt:hover{color:var(--ink)}
 .grp{display:flex;align-items:baseline;gap:10px;padding:18px 0 8px;font:700 15px var(--sans);position:sticky;top:0;background:var(--bg);z-index:2;border-bottom:1px solid var(--rule)}
+.gck{align-self:center;margin-left:0}
 .grp small{font:400 12.5px var(--text);color:var(--ink2)}
 .tr{min-height:46px;border-bottom:1px solid var(--hair);font-size:14px;transition:background .12s;cursor:pointer}
 .tr:hover{background:var(--hover)}
