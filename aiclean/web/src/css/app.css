@@ -232,7 +232,8 @@ input{font:inherit;color:inherit}
 .pg-foot{height:14px}
 
 /* ---------- 隔离区 / 记录 ---------- */
-.qrow{display:grid;grid-template-columns:minmax(140px,1fr) minmax(160px,2fr) 96px 150px auto;align-items:center;gap:0 14px;min-height:54px;border-bottom:1px solid var(--hair);font-size:14px}
+.qrow{display:grid;grid-template-columns:26px minmax(140px,1fr) minmax(160px,2fr) 96px 150px auto;align-items:center;gap:0 14px;min-height:54px;border-bottom:1px solid var(--hair);font-size:14px}
+.qrow .ck{margin-left:0}
 .qrow .app{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .qrow .path{font:400 12.5px var(--mono);color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left}
 .qrow .size{text-align:right;font:600 14px var(--sans)}
