@@ -454,10 +454,21 @@ func RuleRoots(rules []model.Rule) map[string]bool {
 // ScanDeep 深度扫描独立入口：规则之外的全盘噪声——
 // 空文件夹/垃圾文件/失效快捷方式/疑似卸载残留，全部启发式 review 级产出
 func ScanDeep(rules []model.Rule) []model.ScanItem {
+	return ScanDeepRoots(rules, nil, nil, true)
+}
+
+// ScanDeepRoots 显式根的深扫：roots 为遍历根（nil → 用户域默认），
+// extraSkip 并入排除集（各盘系统目录/迁移目标/数据目录），
+// wantOrphan=false 时跳过卸载残留（AppData 专属判定，其他盘无意义）。
+func ScanDeepRoots(rules []model.Rule, roots []string, extraSkip []string, wantOrphan bool) []model.ScanItem {
 	ex := RuleRoots(rules)
-	var out []model.ScanItem
-	out = append(out, DeepScan(ex, nil)...)
-	out = append(out, OrphanScan(ex, nil)...)
+	for _, s := range extraSkip {
+		ex[normPath(s)] = true
+	}
+	out := DeepScan(ex, roots)
+	if wantOrphan {
+		out = append(out, OrphanScan(ex, nil)...)
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Size > out[j].Size })
 	return out
 }

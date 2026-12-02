@@ -410,6 +410,27 @@ async function migrateFlowInner(list) {
   });
 }
 
+/* ---------- 扫描盘符选择：固定盘列表，默认全选；返回盘符数组或 null ---------- */
+function pickDrivesDlg(title, sub) {
+  return new Promise(res => {
+    const drv = ST.drives.filter(d => d.fixed !== false);
+    if (!drv.length) { res(['C']); return; }
+    const sel = new Set(drv.map(d => d.letter));
+    const d = Dlg.open(`<h3>${esc(title)}</h3><div class="sub">${sub}</div>
+      <div class="body" id="pd-opts"></div>
+      <div class="foot"><button class="btn" data-x>取消</button><button class="btn pri" data-ok>开始扫描</button></div>`,
+      { onEsc: () => { Dlg.close(); res(null); } });
+    const draw = () => {
+      $('#pd-opts', d).innerHTML = drv.map(x => `<div class="opt ${sel.has(x.letter) ? 'on' : ''}" data-l="${x.letter}"><span class="rd"></span><div><b>${x.letter} 盘${x.letter === 'C' ? '（系统盘）' : ''}</b><small class="n">可用 ${fmt(x.free)}，共 ${fmt(x.total)}${x.fs ? ' · ' + esc(x.fs) : ''}</small></div></div>`).join('');
+      $('[data-ok]', d).disabled = !sel.size;
+    };
+    draw();
+    $('#pd-opts', d).onclick = e => { const o = e.target.closest('.opt'); if (o) { sel.has(o.dataset.l) ? sel.delete(o.dataset.l) : sel.add(o.dataset.l); draw(); } };
+    $('[data-x]', d).onclick = () => { Dlg.close(); res(null); };
+    $('[data-ok]', d).onclick = () => { Dlg.close(); res([...sel]); };
+  });
+}
+
 /* ---------- 长扫描弹窗：说明 + 已用时计时 + 取消按钮 ----------
    遍历类操作可能跑一两分钟——给个计时证明没卡死，也给用户随时收手的退路。
    取消走后端 cancelScan：已扫到的部分照常返回（cancelled 标记）。 */
@@ -426,12 +447,14 @@ const cancelledNote = r => r && r.cancelled ? '（已取消，只显示扫到的
 /* ---------- 大文件猎手：扫用户目录下 ≥300MB 的散文件（规则之外的大头） ---------- */
 async function runFindBig() {
   if (ST.op) return toast('有操作正在进行，请稍候');
+  const drives = await pickDrivesDlg('大文件猎手', '选择要扫描的盘——找单个 ≥300MB 的散文件。只列出，不动任何东西。<br>跳过系统目录、云文件、回收站和已迁移数据。');
+  if (!drives) return;
   ST.op = 'big';
   let r;
   try {
-    const sd = scanDlg('大文件猎手', '正在遍历用户目录，找单个 ≥300MB 的文件…<br>跳过了系统目录、OneDrive 云文件和已迁移数据。');
+    const sd = scanDlg('大文件猎手', `正在遍历 ${drives.join(' / ')} 盘，找单个 ≥300MB 的文件…<br>跳过了系统目录、OneDrive 云文件和已迁移数据。`);
     Dlg.locked = true;
-    try { r = await go('findBigFiles'); } finally { sd.done(); Dlg.locked = false; Dlg.close(); }
+    try { r = await go('findBigFiles', { drives }); } finally { sd.done(); Dlg.locked = false; Dlg.close(); }
   } finally { ST.op = null; }
   if (!r || !Array.isArray(r.items)) { toast('查找失败：' + humanErr(r && r.error)); return; }
   ST.bigfiles = r.items.filter(x => x && x.path);
@@ -444,12 +467,14 @@ async function runFindBig() {
 /* ---------- 深度扫描：规则之外的全盘噪声（空文件夹/垃圾文件/失效快捷方式/卸载残留） ---------- */
 async function runDeepScan() {
   if (ST.op) return toast('有操作正在进行，请稍候');
+  const drives = await pickDrivesDlg('深度扫描', '选择要扫描的盘——找规则之外的噪声：空文件夹、垃圾文件、失效快捷方式；C 盘还会比对疑似已卸载软件残留。<br>结果全部为逐项确认项，不进入自动清理。');
+  if (!drives) return;
   ST.op = 'deep';
   let r;
   try {
-    const sd = scanDlg('深度扫描', '正在遍历用户目录找规则之外的噪声：空文件夹、垃圾文件、失效快捷方式、疑似已卸载软件残留。<br>可能比常规扫描久一些。结果全部为逐项确认项，不进入自动清理。');
+    const sd = scanDlg('深度扫描', `正在遍历 ${drives.join(' / ')} 盘找规则之外的噪声：空文件夹、垃圾文件、失效快捷方式、疑似已卸载软件残留。<br>可能比常规扫描久一些。结果全部为逐项确认项，不进入自动清理。`);
     Dlg.locked = true;
-    try { r = await go('deepScanNow'); } finally { sd.done(); Dlg.locked = false; Dlg.close(); }
+    try { r = await go('deepScanNow', { drives }); } finally { sd.done(); Dlg.locked = false; Dlg.close(); }
   } finally { ST.op = null; }
   if (!r || !Array.isArray(r.items)) { toast('深度扫描失败：' + humanErr(r && r.error)); return; }
   const fresh = r.items.filter(x => x && x.path), have = new Set(ST.items.map(x => x.path));
@@ -462,12 +487,14 @@ async function runDeepScan() {
 /* ---------- 重复文件：≥10MB 同尺寸+同指纹成组的文件 ---------- */
 async function runDupFiles() {
   if (ST.op) return toast('有操作正在进行，请稍候');
+  const drives = await pickDrivesDlg('重复文件猎手', '选择要扫描的盘——找 ≥10MB 且"同尺寸+同指纹"的文件组。<br>每一份都会列出，由你决定删哪份。结果全部为逐项确认项。');
+  if (!drives) return;
   ST.op = 'dup';
   let r;
   try {
-    const sd = scanDlg('重复文件猎手', '正在遍历用户目录，找 ≥10MB 且"同尺寸+同指纹"的文件组…<br>每一份都会列出，由你决定删哪份。结果全部为逐项确认项。');
+    const sd = scanDlg('重复文件猎手', `正在遍历 ${drives.join(' / ')} 盘，找 ≥10MB 且"同尺寸+同指纹"的文件组…<br>每一份都会列出，由你决定删哪份。结果全部为逐项确认项。`);
     Dlg.locked = true;
-    try { r = await go('findDupFiles'); } finally { sd.done(); Dlg.locked = false; Dlg.close(); }
+    try { r = await go('findDupFiles', { drives }); } finally { sd.done(); Dlg.locked = false; Dlg.close(); }
   } finally { ST.op = null; }
   if (!r || !Array.isArray(r.items)) { toast('查找失败：' + humanErr(r && r.error)); return; }
   const fresh = r.items.filter(x => x && x.path), have = new Set((ST.bigfiles || []).map(x => x.path));

@@ -1036,14 +1036,14 @@ func TestDupCollectGroups(t *testing.T) {
 	os.WriteFile(filepath.Join(sub, "m3.bin"), payload, 0o644) // 第三份在子目录
 
 	bySize := map[int64][]string{}
-	dupCollect(root, "", 100, bySize)
+	dupCollect(root, nil, 100, bySize)
 	groups := dupGroups(bySize)
 	if len(groups) != 1 || len(groups[0]) != 3 {
 		t.Fatalf("应 1 组 3 份: %+v", groups)
 	}
 	// minSize 抬高后小文件不收集
 	bySize = map[int64][]string{}
-	dupCollect(root, "", 1<<20, bySize)
+	dupCollect(root, nil, 1<<20, bySize)
 	if len(dupGroups(bySize)) != 0 {
 		t.Fatal("minSize 过滤失效")
 	}
@@ -1066,7 +1066,7 @@ func TestDupCollectSkipsStoreAndReparse(t *testing.T) {
 		t.Skip("junction 不可用:", err)
 	}
 	bySize := map[int64][]string{}
-	dupCollect(root, strings.ToLower(store), 100, bySize)
+	dupCollect(root, []string{strings.ToLower(store)}, 100, bySize)
 	for _, ps := range bySize {
 		for _, p := range ps {
 			if strings.HasPrefix(strings.ToLower(p), strings.ToLower(store)) {
@@ -1116,5 +1116,46 @@ func TestGuardMigOKJunctionAncestor(t *testing.T) {
 	it2 := model.ScanItem{State: "active", Path: filepath.Join(real, "child")}
 	if _, err := guardMigOK(it2); err != nil {
 		t.Fatal("普通路径被误拒:", err)
+	}
+}
+
+func TestDriveLettersArg(t *testing.T) {
+	if got := driveLettersArg(nil); got != nil {
+		t.Fatal("无参应为 nil")
+	}
+	got := driveLettersArg([]any{map[string]any{"drives": []any{"d:\\", " E ", "C:", "9", "", "D"}}})
+	for i, want := range []string{"D", "E", "C"} { // 去重+排序无关，保持传入序
+		if i >= len(got) || got[i] != want {
+			t.Fatalf("盘符解析错: %v", got)
+		}
+	}
+	// 不存在的盘符被过滤
+	got2 := driveLettersArg([]any{map[string]any{"drives": []any{"Q", "Z", "X"}}})
+	for _, d := range got2 {
+		if _, err := os.Stat(d + `:\`); err != nil {
+			t.Fatalf("不存在盘符未过滤: %v", got2)
+		}
+	}
+}
+
+func TestHunterRootsAndSkips(t *testing.T) {
+	cRoots := []string{`C:\Users\me`, `C:\Users\Public`}
+	if got := hunterRoots(nil, cRoots); len(got) != 2 {
+		t.Fatal("默认应回退 C 用户域")
+	}
+	got := hunterRoots([]string{"C", "D"}, cRoots)
+	if len(got) != 3 || got[2] != `D:\` {
+		t.Fatalf("混合盘根错: %v", got)
+	}
+	got = hunterRoots([]string{"D"}, cRoots)
+	if len(got) != 1 || got[0] != `D:\` {
+		t.Fatalf("单 D 盘根错: %v", got)
+	}
+	skips := skipLowOf([]string{"D"}, `D:\AIClean`)
+	if !underAny(`d:\aiclean-moved\x\y`, skips) || !underAny(`d:\$recycle.bin\s-1-5`, skips) || !underAny(`d:\aiclean\data`, skips) {
+		t.Fatal("跳过前缀未命中")
+	}
+	if underAny(`d:\games\setup.exe`, skips) || underAny(`c:\users\me\doc`, skips) {
+		t.Fatal("正常路径被误跳过")
 	}
 }

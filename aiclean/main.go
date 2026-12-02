@@ -376,16 +376,90 @@ func checkStillClosed(it model.ScanItem) error {
 // 同尺寸文件做快速指纹比对，标记 dup=true（"可能重复"）。
 var errWalkAbort = fmt.Errorf("walk aborted") // 取消信号：终止 WalkDir
 
-func findBigFiles(_ ...any) (any, error) {
+// driveLettersArg 解析 {drives:["C","D"]} → 实际存在的盘符列表；空/全非法 → nil
+func driveLettersArg(a []any) []string {
+	if len(a) == 0 {
+		return nil
+	}
+	m, _ := a[0].(map[string]any)
+	var out []string
+	seen := map[string]bool{}
+	for _, v := range anySlice(m["drives"]) {
+		s, _ := v.(string)
+		s = strings.ToUpper(strings.TrimRight(strings.TrimSpace(s), `:\`))
+		if len(s) != 1 || s[0] < 'C' || s[0] > 'Z' || seen[s] {
+			continue
+		}
+		if _, err := os.Stat(s + `:\`); err != nil {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+// hunterRoots 各盘遍历根：C 用给定的 cRoots（用户域），其他盘用盘根；drives 为空回退 cRoots
+func hunterRoots(drives, cRoots []string) []string {
+	if len(drives) == 0 {
+		return cRoots
+	}
+	var out []string
+	for _, d := range drives {
+		if d == "C" {
+			out = append(out, cRoots...)
+		} else {
+			out = append(out, d+`:\`)
+		}
+	}
+	return out
+}
+
+// driveSkipDirs 各盘根下绝不深入的系统/自管目录（规范化后精确比较）
+func driveSkipDirs(drives []string) []string {
+	var out []string
+	for _, d := range drives {
+		r := d + `:\`
+		out = append(out, r+`System Volume Information`, r+`$RECYCLE.BIN`, r+`Recovery`, r+`AIClean-Moved`, r+`found.000`)
+	}
+	return out
+}
+
+// underAny low（小写规范化路径）是否等于/位于 prefs（小写）之下
+func underAny(low string, prefs []string) bool {
+	for _, p := range prefs {
+		if p != "" && (low == p || strings.HasPrefix(low, p+`\`)) {
+			return true
+		}
+	}
+	return false
+}
+
+// skipLowOf 规范化小写后的跳过目录集（storeRoot + 各盘系统目录）
+func skipLowOf(drives []string, storeRoot string) []string {
+	dirs := driveSkipDirs(drives)
+	if storeRoot != "" {
+		dirs = append(dirs, storeRoot)
+	}
+	out := make([]string, 0, len(dirs))
+	for _, x := range dirs {
+		out = append(out, normPath(x))
+	}
+	return out
+}
+
+func findBigFiles(a ...any) (any, error) {
 	stop := startHeartbeat()
 	defer close(stop)
 	scanner.ResetCancel()
 	const minSize = int64(300) << 20
 	var out []model.ScanItem
+	drives := driveLettersArg(a)
 	storeRoot := ""
 	if s, e := mustStore(); e == nil {
-		storeRoot = strings.ToLower(s.Root)
+		storeRoot = s.Root
 	}
+	skipLow := skipLowOf(drives, storeRoot)
 	skipNames := map[string]bool{
 		"pagefile.sys": true, "hiberfil.sys": true, "swapfile.sys": true,
 		"dumpstack.log.tmp": true, "bootstat.dat": true,
@@ -418,7 +492,7 @@ func findBigFiles(_ ...any) (any, error) {
 			}
 			low := strings.ToLower(p)
 			if d.IsDir() {
-				if storeRoot != "" && strings.HasPrefix(low, storeRoot) {
+				if underAny(low, skipLow) {
 					return filepath.SkipDir
 				}
 				if p != root && isReparse(d) {
@@ -437,12 +511,19 @@ func findBigFiles(_ ...any) (any, error) {
 			return nil
 		})
 	}
-	if u := os.Getenv("USERPROFILE"); u != "" {
-		walk(u)
+	hasC := len(drives) == 0
+	for _, d := range drives {
+		if d == "C" {
+			hasC = true
+		}
 	}
-	walk(`C:\Users\Public`)
+	for _, root := range hunterRoots(drives, []string{os.Getenv("USERPROFILE"), `C:\Users\Public`}) {
+		if root != "" {
+			walk(root)
+		}
+	}
 	// C:\ 根目录散文件（不下钻系统目录）
-	if ents, e := os.ReadDir(`C:\`); e == nil {
+	if ents, e := os.ReadDir(`C:\`); e == nil && hasC {
 		for _, en := range ents {
 			if en.IsDir() || skipNames[strings.ToLower(en.Name())] || isReparse(en) {
 				continue
@@ -473,7 +554,12 @@ func findBigFiles(_ ...any) (any, error) {
 // shortDirL 大文件显示的短路径（去掉盘符前缀）
 func shortDirL(p string) string {
 	s := filepath.Dir(p)
-	return strings.TrimPrefix(s, `C:\`)
+	if len(s) >= 3 && s[1] == ':' && s[2] == '\\' {
+		if r := s[3:]; r != "" {
+			return r
+		}
+	}
+	return s
 }
 
 // fileIsReparse 路径版 reparse 判定（junction/OneDrive 云占位）
@@ -555,7 +641,7 @@ var dupSkipNames = map[string]bool{
 
 // dupCollect 递归收集 root 下 ≥minSize 的普通文件，按尺寸分组。
 // 跳过 reparse（junction/云占位）与 storeRoot（本工具数据目录）。
-func dupCollect(root, storeRoot string, minSize int64, bySize map[int64][]string) {
+func dupCollect(root string, skipLow []string, minSize int64, bySize map[int64][]string) {
 	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if scanner.Cancelled() {
 			return errWalkAbort
@@ -565,7 +651,7 @@ func dupCollect(root, storeRoot string, minSize int64, bySize map[int64][]string
 		}
 		low := strings.ToLower(p)
 		if d.IsDir() {
-			if storeRoot != "" && strings.HasPrefix(low, storeRoot) {
+			if underAny(low, skipLow) {
 				return filepath.SkipDir
 			}
 			if p != root && fileIsReparse(p) {
@@ -611,20 +697,23 @@ func dupGroups(bySize map[int64][]string) [][]string {
 // 重复文件猎手：用户目录下 ≥10MB 且"同尺寸+同指纹"成组的文件。
 // 与 findBigFiles 共用跳过/守卫约定；只报告成组项（每一份都列出），
 // 用户决定删哪份。
-func findDupFiles(_ ...any) (any, error) {
+func findDupFiles(a ...any) (any, error) {
 	stop := startHeartbeat()
 	defer close(stop)
 	scanner.ResetCancel()
 	const minSize = int64(10) << 20
+	drives := driveLettersArg(a)
 	storeRoot := ""
 	if s, e := mustStore(); e == nil {
-		storeRoot = strings.ToLower(s.Root)
+		storeRoot = s.Root
 	}
+	skipLow := skipLowOf(drives, storeRoot)
 	bySize := map[int64][]string{}
-	if u := os.Getenv("USERPROFILE"); u != "" {
-		dupCollect(u, storeRoot, minSize, bySize)
+	for _, root := range hunterRoots(drives, []string{os.Getenv("USERPROFILE"), `C:\Users\Public`}) {
+		if root != "" {
+			dupCollect(root, skipLow, minSize, bySize)
+		}
 	}
-	dupCollect(`C:\Users\Public`, storeRoot, minSize, bySize)
 	var out []model.ScanItem
 	gid := 0
 	for _, grp := range dupGroups(bySize) {
@@ -725,7 +814,7 @@ func scanItems(_ ...any) (any, error) {
 // deepScanNow: JS `await deepScanNow()` → 数据页"深度扫描"按钮：
 // 规则之外的全盘噪声（空文件夹/垃圾文件/失效快捷方式/疑似卸载残留）。
 // 独立触发——全用户目录遍历重，不进主扫描；结果并入 lastScan，守卫链生效。
-func deepScanNow(_ ...any) (any, error) {
+func deepScanNow(a ...any) (any, error) {
 	scanMu.Lock()
 	if scanning {
 		scanMu.Unlock()
@@ -739,9 +828,24 @@ func deepScanNow(_ ...any) (any, error) {
 	if err != nil {
 		return map[string]any{"items": []any{}, "error": err.Error()}, nil
 	}
+	drives := driveLettersArg(a)
+	storeRoot := ""
+	if s, e := mustStore(); e == nil {
+		storeRoot = s.Root
+	}
+	skip := driveSkipDirs(drives)
+	if storeRoot != "" {
+		skip = append(skip, storeRoot)
+	}
+	wantOrphan := len(drives) == 0
+	for _, d := range drives {
+		if d == "C" {
+			wantOrphan = true
+		}
+	}
 	scanner.ResetCancel()
 	stop := startHeartbeat()
-	items := scanner.ScanDeep(rules)
+	items := scanner.ScanDeepRoots(rules, hunterRoots(drives, []string{os.Getenv("USERPROFILE"), os.Getenv("PROGRAMDATA")}), skip, wantOrphan)
 	close(stop)
 	_, items = applyIgnoreFilters(nil, items)
 	cancelled := scanner.Cancelled()
