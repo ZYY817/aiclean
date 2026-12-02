@@ -959,28 +959,34 @@ func TestUninstallAbortsWhenListWriteFails(t *testing.T) {
 
 // ---------- vssadmin 输出解析 / 重复文件指纹 / 迁移守卫矩阵 ----------
 
-func TestParseShadowList(t *testing.T) {
-	en := `Contents of shadow copy set ID: {aaaaaaaa-0000-0000-0000-000000000000}
-   Shadow Copy ID: {11111111-1111-1111-1111-111111111111}
-      creation time: 1/1/2024 10:00:00 AM
-   Shadow Copy ID: {22222222-2222-2222-2222-222222222222}
-      creation time: 2/2/2024 11:00:00 AM`
-	l := parseShadowList(en)
+func TestParseShadowCim(t *testing.T) {
+	out := `{11111111-1111-1111-1111-111111111111}|2024-01-01T10:00:00.0000000+08:00
+{22222222-2222-2222-2222-222222222222}|2024-02-02T11:00:00.0000000+08:00`
+	l := parseShadowCim(out)
 	if len(l) != 2 || l[0].id != "{11111111-1111-1111-1111-111111111111}" || l[1].id != "{22222222-2222-2222-2222-222222222222}" {
-		t.Fatalf("英文解析错: %+v", l)
+		t.Fatalf("解析错: %+v", l)
 	}
-	zh := `卷影副本集 ID 的内容: {aaaaaaaa-0000-0000-0000-000000000000}
-   卷影副本 ID: {33333333-3333-3333-3333-333333333333}
-      创建时间: 2024/3/3 9:00:00`
-	l = parseShadowList(zh)
-	if len(l) != 1 || l[0].id != "{33333333-3333-3333-3333-333333333333}" {
-		t.Fatalf("中文解析错: %+v", l)
+	if !l[0].when.Before(l[1].when) {
+		t.Fatal("时间戳未解析")
 	}
-	if got := parseShadowList("No shadow copies found\r\n"); len(got) != 0 {
-		t.Fatalf("空输出应解析 0 条: %+v", got)
+	// 垃圾行全部跳过
+	if got := parseShadowCim("garbage\r\n{}|bad\n|\n"); len(got) != 0 {
+		t.Fatalf("垃圾输入应解析 0 条: %+v", got)
 	}
-	if got := parseShadowList(""); len(got) != 0 {
-		t.Fatalf("空字符串应解析 0 条")
+	if got := parseShadowCim(""); len(got) != 0 {
+		t.Fatal("空字符串应解析 0 条")
+	}
+}
+
+// TestVssPurgeReal 手动 e2e：AICLEAN_E2E=1 + 管理员时跑真实 vssPurgeOld
+func TestVssPurgeReal(t *testing.T) {
+	if os.Getenv("AICLEAN_E2E") == "" {
+		t.Skip("手动 e2e：需管理员 + AICLEAN_E2E=1")
+	}
+	n, _, err := vssPurgeOld()
+	t.Logf("vssPurgeOld deleted=%d err=%v", n, err)
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

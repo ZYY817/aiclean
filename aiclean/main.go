@@ -1172,59 +1172,52 @@ func specialClean(s *ops.Store, it model.ScanItem, app string) (any, error) {
 	return map[string]any{"ok": false, "error": "未知特殊操作"}, nil
 }
 
-// shadowCopy 一个还原点条目（vssadmin list shadows 输出解析结果）
+// shadowCopy 一个还原点（GUID + 真实创建时间）
 type shadowCopy struct {
 	id   string
-	when string
+	when time.Time
 }
 
-// parseShadowList 解析 vssadmin list shadows 输出（兼容中英文系统）。
-// 返回按输出顺序的副本列表——vssadmin 默认按创建时间升序列出，最后一个为最新。
-func parseShadowList(out string) []shadowCopy {
+// parseShadowCim 解析 "guid|RFC3339" 行。用 CIM 而非 vssadmin 输出做枚举：
+// vssadmin 在非英文系统输出本地化文本（GBK 编码），按关键字解析必死；
+// CIM 返回的 GUID/时间戳是纯 ASCII，且时间真实可比——不赌输出顺序。
+func parseShadowCim(out string) []shadowCopy {
 	var list []shadowCopy
-	var cur shadowCopy
 	for _, ln := range strings.Split(out, "\n") {
 		ln = strings.TrimSpace(ln)
-		if strings.Contains(ln, "Shadow Copy ID:") || strings.Contains(ln, "卷影副本 ID:") {
-			if cur.id != "" {
-				list = append(list, cur)
-			}
-			cur = shadowCopy{}
-			if j := strings.Index(ln, "{"); j >= 0 {
-				cur.id = strings.TrimSpace(ln[j:])
-			}
+		i := strings.IndexByte(ln, '|')
+		if i <= 0 || !strings.HasPrefix(ln, "{") {
 			continue
 		}
-		if strings.Contains(ln, "creation time:") || strings.Contains(ln, "创建时间:") {
-			if j := strings.Index(ln, ":"); j >= 0 {
-				cur.when = strings.TrimSpace(ln[j+1:])
-			}
+		t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(ln[i+1:]))
+		if err != nil {
+			continue
 		}
-	}
-	if cur.id != "" {
-		list = append(list, cur)
+		list = append(list, shadowCopy{id: strings.TrimSpace(ln[:i]), when: t})
 	}
 	return list
 }
 
-// vssPurgeOld 删除 C: 盘除最新外的全部系统还原点，返回 (删除数, 估算释放字节, err)。
+// vssPurgeOld 删除 C: 盘除最新外的全部系统还原点，返回 (删除数, _, err)。
 // SVI 无法直接统计，释放量不做估算（返回 0），以删除个数为准。
 func vssPurgeOld() (int, int64, error) {
-	out, err := exec.Command("vssadmin", "list", "shadows", "/for=C:").CombinedOutput()
+	out, err := exec.Command("powershell", "-NoProfile", "-Command",
+		"Get-CimInstance Win32_ShadowCopy | ForEach-Object { $_.ID + '|' + $_.InstallDate.ToString('o') }").CombinedOutput()
 	if err != nil {
-		return 0, 0, fmt.Errorf("vssadmin list: %s", strings.TrimSpace(string(out)))
+		return 0, 0, fmt.Errorf("枚举还原点失败: %s", strings.TrimSpace(string(out)))
 	}
-	list := parseShadowList(string(out))
+	list := parseShadowCim(string(out))
 	if len(list) <= 1 {
 		return 0, 0, nil // 0 或 1 个还原点：没有"旧"的可删
 	}
+	sort.Slice(list, func(i, j int) bool { return list[i].when.Before(list[j].when) })
 	newest := list[len(list)-1].id
 	deleted := 0
 	for _, s2 := range list {
 		if s2.id == newest {
 			continue
 		}
-		o, e := exec.Command("vssadmin", "delete", "shadows", "/for=C:", "/shadow="+s2.id, "/quiet").CombinedOutput()
+		o, e := exec.Command("vssadmin", "delete", "shadows", "/shadow="+s2.id, "/quiet").CombinedOutput()
 		if e != nil {
 			return deleted, 0, fmt.Errorf("删除还原点 %s 失败: %s", s2.id, strings.TrimSpace(string(o)))
 		}
