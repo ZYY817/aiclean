@@ -67,6 +67,62 @@ func TestDeepEmpty(t *testing.T) {
 	}
 }
 
+func mkbig(t *testing.T, p string, size int64, ageDays int) {
+	t.Helper()
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(size); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+	if ageDays > 0 {
+		mt := time.Now().AddDate(0, 0, -ageDays)
+		os.Chtimes(p, mt, mt)
+	}
+}
+
+// TestDeepInstaller 过期安装包：≥5MB+≥30 天+名字特征；
+// AppData 内不报（更新器缓存）、无特征 exe 不报（程序本体）、太小/太新不报。
+func TestDeepInstaller(t *testing.T) {
+	root := t.TempDir()
+	ad := filepath.Join(root, "AppData", "Local")
+	t.Setenv("LOCALAPPDATA", ad)
+	t.Setenv("APPDATA", filepath.Join(root, "AppData", "Roaming"))
+
+	mkbig(t, filepath.Join(root, `Downloads\VSCodeSetup-x64.exe`), 20<<20, 40) // 大+旧+特征 → 报
+	mkbig(t, filepath.Join(root, `Downloads\node-v22.msi`), 20<<20, 40)        // msi 格式 → 报
+	mkbig(t, filepath.Join(root, `Downloads\small_setup.exe`), 1<<20, 40)      // 太小 → 不报
+	mkbig(t, filepath.Join(root, `Downloads\fresh_setup.exe`), 20<<20, 5)      // 太新 → 不报
+	mkbig(t, filepath.Join(root, `Games\chrome.exe`), 50<<20, 60)              // 无特征 → 不报
+	mkbig(t, filepath.Join(ad, `pkg\update_setup.exe`), 20<<20, 40)            // AppData 内 → 不报
+
+	items := DeepScan(nil, []string{root})
+	var inst []string
+	for _, it := range items {
+		if it.RuleID == "deep-installer" {
+			inst = append(inst, it.Path)
+		}
+	}
+	has := func(s string) bool {
+		for _, p := range inst {
+			if strings.EqualFold(p, s) {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(filepath.Join(root, `Downloads\VSCodeSetup-x64.exe`)) || !has(filepath.Join(root, `Downloads\node-v22.msi`)) {
+		t.Fatalf("漏报安装包: %v", inst)
+	}
+	if len(inst) != 2 {
+		t.Fatalf("应只报 2 个安装包（大小/龄/特征/范围过滤），got %v", inst)
+	}
+}
+
 // TestDeepJunk 垃圾文件：特征名 + 文件龄双条件；AppData 限定模式不误伤普通目录。
 func TestDeepJunk(t *testing.T) {
 	root := t.TempDir()

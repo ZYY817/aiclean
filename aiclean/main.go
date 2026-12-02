@@ -275,6 +275,39 @@ func ignoreItem(a ...any) (any, error) {
 	return map[string]any{"ok": true}, nil
 }
 
+// unignoreItem: JS `await unignoreItem({ruleId,path})` → 按值移除单条忽略记录
+func unignoreItem(a ...any) (any, error) {
+	m, _ := a[0].(map[string]any)
+	rid, _ := m["ruleId"].(string)
+	path, _ := m["path"].(string)
+	s, err := mustStore()
+	if err != nil {
+		return nil, err
+	}
+	p := s.Prefs()
+	if rid != "" {
+		kept := anySlice(p["ignoreRules"])[:0]
+		for _, v := range anySlice(p["ignoreRules"]) {
+			if vs, _ := v.(string); vs != rid {
+				kept = append(kept, v)
+			}
+		}
+		s.SetPrefs(map[string]any{"ignoreRules": kept})
+	}
+	if path != "" {
+		want := normPath(path)
+		src := anySlice(p["ignorePaths"])
+		kept := src[:0]
+		for _, v := range src {
+			if vs, _ := v.(string); normPath(vs) != want {
+				kept = append(kept, v)
+			}
+		}
+		s.SetPrefs(map[string]any{"ignorePaths": kept})
+	}
+	return map[string]any{"ok": true}, nil
+}
+
 // unignoreAll: JS `await unignoreAll()` → 清空忽略名单
 func unignoreAll(_ ...any) (any, error) {
 	s, err := mustStore()
@@ -1248,12 +1281,27 @@ func deleteItem(a ...any) (any, error) {
 func specialClean(s *ops.Store, it model.ScanItem, app string) (any, error) {
 	switch it.Special {
 	case "recycleBin":
+		// 逐盘清空——与资源管理器"清空回收站"同语义（一次清所有固定盘）。
 		// SHERB_NOCONFIRMATION | NOPROGRESSUI | NOSOUND
-		if r, _, _ := shEmptyBin.Call(0, 0, 0x7); r != 0 {
-			s.LogApp("purge", app, it.Path, 0, false, fmt.Sprintf("回收站清空失败 (0x%X)", r))
-			return map[string]any{"ok": false, "error": "回收站清空失败，可能有文件正被使用"}, nil
+		var fail []string
+		for _, d := range drives() {
+			if d.Fixed == false {
+				continue
+			}
+			rp, err := utf16(d.Letter + `:\`)
+			if err != nil {
+				fail = append(fail, d.Letter)
+				continue
+			}
+			if r, _, _ := shEmptyBin.Call(uintptr(unsafe.Pointer(rp)), 0, 0x7); r != 0 {
+				fail = append(fail, d.Letter)
+			}
 		}
-		s.LogApp("purge", app, it.Path, it.Size, true, "已清空回收站")
+		if len(fail) > 0 {
+			s.LogApp("purge", app, it.Path, 0, false, "回收站清空失败: "+strings.Join(fail, ","))
+			return map[string]any{"ok": false, "error": fmt.Sprintf("%s 盘回收站清空失败，可能有文件正被使用", strings.Join(fail, "/"))}, nil
+		}
+		s.LogApp("purge", app, it.Path, it.Size, true, "已清空全部盘回收站")
 		return map[string]any{"ok": true, "size": it.Size}, nil
 	case "winUpdate":
 		if !isAdmin() {
@@ -2312,6 +2360,7 @@ func main() {
 	bind(w, "findBigFiles", findBigFiles)
 	bind(w, "findDupFiles", findDupFiles)
 	bind(w, "ignoreItem", ignoreItem)
+	bind(w, "unignoreItem", unignoreItem)
 	bind(w, "unignoreAll", unignoreAll)
 	makeFrameless(w)
 	start := "home"

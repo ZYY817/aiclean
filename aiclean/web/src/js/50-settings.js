@@ -32,6 +32,18 @@ RENDER.settings = async function () {
       }
       if (e.target.closest('[data-a="about"]')) goPage('about');
       if (e.target.closest('[data-a="openrules"]') && ST.rulesPath) go('openPath', { path: ST.rulesPath });
+      const unr = e.target.closest('[data-unr]');
+      if (unr) { // 单条恢复忽略：r|=规则 id，p|=路径
+        const raw = unr.dataset.unr, i = raw.indexOf('|'), t = raw.slice(0, i), v = raw.slice(i + 1);
+        const r = await go('unignoreItem', { ruleId: t === 'r' ? v : '', path: t === 'p' ? v : '' });
+        if (r.ok) {
+          if (t === 'r') Settings.ignRules = Settings.ignRules.filter(x => x !== v);
+          else Settings.ignPaths = Settings.ignPaths.filter(x => x !== v);
+          Settings.ignN = Settings.ignRules.length + Settings.ignPaths.length;
+          drawSettings(); toast('已恢复，下次扫描会重新出现');
+        } else toast('操作失败：' + humanErr(r.error));
+        return;
+      }
       if (e.target.closest('[data-a="unignore"]')) {
         const ok = await confirmDlg({
           title: '清空忽略名单？',
@@ -41,7 +53,7 @@ RENDER.settings = async function () {
         });
         if (!ok) return;
         const r = await go('unignoreAll');
-        if (r.ok) { Settings.ignN = 0; drawSettings(); toast('忽略名单已清空，重新扫描后会全部显示'); }
+        if (r.ok) { Settings.ignN = 0; Settings.ignRules = []; Settings.ignPaths = []; drawSettings(); toast('忽略名单已清空，重新扫描后会全部显示'); }
         else toast('操作失败：' + humanErr(r.error));
       }
       if (e.target.closest('[data-a="savesched"]')) {
@@ -88,7 +100,9 @@ RENDER.settings = async function () {
     Settings.sched.time = Prefs.get('schedTime', '03:00');
     Settings.boot = !!bt.on;
     const pr = await go('getPrefs');
-    Settings.ignN = ((pr && pr.ignoreRules) || []).length + ((pr && pr.ignorePaths) || []).length;
+    Settings.ignRules = ((pr && pr.ignoreRules) || []).slice();
+    Settings.ignPaths = ((pr && pr.ignorePaths) || []).slice();
+    Settings.ignN = Settings.ignRules.length + Settings.ignPaths.length;
     if (ST.page === 'settings') drawSettings();
   }
 };
@@ -122,6 +136,9 @@ function drawSettings() {
       <small style="margin-top:8px">登录 Windows 后自动打开 AIClean。只扫描展示，不会自动删除任何东西。</small></dd></dl>
     <dl class="srow"><dt>迁移位置</dt><dd><span class="mono sel" style="font-size:12.5px">目标盘:\\AIClean-Moved\\工具名\\</span><small>原位置会留下一个目录链接，应用照常使用。</small></dd></dl>
     <dl class="srow"><dt>已忽略</dt><dd>${Settings.ignN ? `已忽略 <b class="n">${Settings.ignN}</b> 条规则/路径，扫描时自动跳过。` : '没有忽略任何项目。'}
+      ${((Settings.ignRules || []).map(v => ({ t: 'r', v, label: '规则：' + v })).concat((Settings.ignPaths || []).map(v => ({ t: 'p', v, label: v })))).slice(0, 6).map(x =>
+        `<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><span class="mono sel" style="font-size:12px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(x.v)}">${esc(x.label)}</span><button class="btn sm" data-unr="${x.t}|${esc(x.v)}">恢复</button></div>`).join('')}
+      ${Settings.ignN > 6 ? `<small style="display:block;margin-top:4px">…还有 ${Settings.ignN - 6} 条，可点「恢复全部」一起放回。</small>` : ''}
       ${Settings.ignN ? '<div style="margin-top:8px"><button class="btn sm" data-a="unignore">恢复全部</button></div>' : ''}<small>在数据明细里点「不再提示」可以把某项加进忽略名单，之后扫描不再显示。</small></dd></dl>
     <h4>权限</h4>
     <dl class="srow"><dt>运行模式</dt><dd>${ST.elevated ? '<b style="color:var(--ok,#1a7f37)">管理员模式</b> — 可以处理系统级目录' : '普通模式 — 系统目录（Windows、ProgramData）无法清理'}

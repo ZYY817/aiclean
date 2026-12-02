@@ -22,6 +22,10 @@ const (
 	deepMaxEmpty = 300 // 各类条数上限：防噪声刷屏
 	deepMaxJunk  = 500
 	deepMaxLnk   = 100
+	deepMaxInst  = 100 // 过期安装包
+
+	installerMinSize = int64(5) << 20   // ≥5MB 才算安装包
+	installerMinAge  = 30 * 24 * time.Hour // ≥30 天未动
 )
 
 // junkPat 垃圾文件特征：pat 为小写 glob；days 为最小文件龄（0=不限）；
@@ -56,6 +60,25 @@ func adScope() []string {
 		normPath(lad), normPath(os.Getenv("APPDATA")),
 		normPath(filepath.Join(lad, "..", "LocalLow")), normPath(os.Getenv("PROGRAMDATA")),
 	}
+}
+
+// installerName 判定安装包文件名：msi/msix 按格式；exe 要求名字特征
+var instExeHints = []string{"setup", "install", "installer", "unins", "_x64", "-x64", "_x86", "-x86",
+	"amd64", "win64", "win32", "windows", "offline", "在线", "离线", "完整版", "安装"}
+
+func installerName(name string) bool {
+	if strings.HasSuffix(name, ".msi") || strings.HasSuffix(name, ".msix") {
+		return true
+	}
+	if !strings.HasSuffix(name, ".exe") {
+		return false
+	}
+	for _, h := range instExeHints {
+		if strings.Contains(name, h) {
+			return true
+		}
+	}
+	return false
 }
 
 func inScope(low string, roots []string) bool {
@@ -136,6 +159,14 @@ func DeepScan(exclude map[string]bool, roots []string) []model.ScanItem {
 				if tgt, broken := lnkTarget(p); broken {
 					out = append(out, deepItem(p, fi, "失效快捷方式 → "+tgt, "deep-lnk"))
 				}
+			}
+			// 过期安装包：≥5MB、≥30 天未动的安装包。
+			// AppData/ProgramData 内不判（更新器缓存归规则管）；
+			// .msi/.msix 按格式判定，.exe 要求名字带安装包特征防误报程序本体。
+			if len(out) < deepMaxJunk+deepMaxLnk+deepMaxInst && !inScope(low, scope) &&
+				fi.Size() >= installerMinSize && now.Sub(fi.ModTime()) >= installerMinAge && installerName(name) {
+				out = append(out, deepItem(p, fi, "安装包（30 天以上未动，装完一般就用不到了）", "deep-installer"))
+				return nil
 			}
 			// 垃圾文件特征
 			if len(out) < deepMaxJunk+deepMaxLnk {

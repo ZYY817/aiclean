@@ -59,6 +59,14 @@ const tests = `
   t('kindOf heuristic→rev', kindOf(it({ action: 'clean', heuristic: true })) === 'rev');
   t('kindOf dup stays big', kindOf(it({ big: true, heuristic: true, dup: true })) === 'big');
 
+  /* deepMatch：深扫子类筛选（deep 伪筛选器） */
+  t('deepMatch parent',      deepMatch(it({ ruleId: 'deep-junk' }), 'deep'));
+  t('deepMatch sub hit',     deepMatch(it({ ruleId: 'deep-junk' }), 'deep-junk'));
+  t('deepMatch sub miss',    !deepMatch(it({ ruleId: 'deep-junk' }), 'deep-empty'));
+  t('deepMatch installer',   deepMatch(it({ ruleId: 'deep-installer' }), 'deep-installer'));
+  t('deepMatch normal rule', !deepMatch(it({ ruleId: 'npm-cache' }), 'deep'));
+  t('deepMatch dup not deep', !deepMatch(it({ ruleId: 'dupfile' }), 'deep'));
+
   /* needsPrune */
   t('prune flag',  needsPrune(it({ prunable: true })) === true);
   t('prune note',  needsPrune(it({ note: '只删 30 天前的旧文件' })) === true);

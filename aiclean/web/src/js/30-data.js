@@ -7,8 +7,8 @@ const WHY = {
   lock: '对应的程序正在运行，现在动它可能损坏数据。关闭程序后重新扫描，就可以处理了。',
   moved: '已经迁到其他磁盘，原位置是一个链接，不再占用 C 盘空间。',
 };
-function copyText(s) {
-  const done = () => toast('路径已复制');
+function copyText(s, label) {
+  const done = () => toast(label || '路径已复制');
   try { if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(s).then(done, fallback); } catch (e) {}
   fallback();
   function fallback() { const t = document.createElement('textarea'); t.value = s; t.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) {} t.remove(); ok ? done() : toast('复制失败，请手动选中路径复制'); }
@@ -30,10 +30,15 @@ RENDER.data = function (arg) {
   drawData();
 };
 
+/* 深扫子类筛选：deep 伪筛选器按 ruleId 前缀/精确匹配（空文件夹/垃圾/残留/死链/安装包） */
+const DEEP_SUB = { 'deep-empty': '空文件夹', 'deep-junk': '垃圾文件', 'deep-orphan': '卸载残留', 'deep-lnk': '失效快捷方式', 'deep-installer': '过期安装包' };
+const isDeepF = f => f === 'deep' || f.startsWith('deep-');
+const deepMatch = (it, f) => f === 'deep' ? /^deep-/.test(it.ruleId || '') : isDeepF(f) ? it.ruleId === f : kindOf(it) === f;
+
 function visibleItems() {
   const q = Data.q.trim().toLowerCase();
   const pool = Data.filter === 'all' ? ST.items.concat(ST.bigfiles) : Data.filter === 'big' ? ST.bigfiles : ST.items;
-  let a = pool.filter(it => (Data.filter === 'all' || kindOf(it) === Data.filter) &&
+  let a = pool.filter(it => (Data.filter === 'all' || deepMatch(it, Data.filter)) &&
     (!q || (it.app + ' ' + it.path + ' ' + (it.note || '')).toLowerCase().includes(q)));
   a.sort(Data.sort === 'app' ? (x, y) => Data.dir * x.app.localeCompare(y.app, 'zh') || y.size - x.size : (x, y) => Data.dir * (x.size - y.size));
   return a;
@@ -66,6 +71,11 @@ function drawData() {
   const chips = [['all', '全部', s.listAll], ['clean', KINDS.clean.name, s.k.clean.n], ['mig', KINDS.mig.name, s.k.mig.n], ['rev', KINDS.rev.name, s.k.rev.n], ['stat', KINDS.stat.name, s.k.stat.n], ['lock', KINDS.lock.name, s.k.lock.n]];
   if (bigN) chips.push(['big', KINDS.big.name, bigN]);
   if (s.k.moved.n) chips.push(['moved', KINDS.moved.name, s.k.moved.n]);
+  /* 深扫子类 chips：有深扫产物时按类型细分（几百项混在一起没法看） */
+  const deepN = {};
+  let deepTotal = 0;
+  ST.items.forEach(x => { if (/^deep-/.test(x.ruleId || '')) { deepN[x.ruleId] = (deepN[x.ruleId] || 0) + 1; deepTotal++; } });
+  if (deepTotal) chips.push(['deep', '深度扫描', deepTotal], ...Object.keys(DEEP_SUB).filter(k => deepN[k]).map(k => [k, DEEP_SUB[k], deepN[k]]));
   if (!chips.some(c => c[0] === Data.filter)) Data.filter = 'all';
   const q = $('#d-q'), hadFocus = q && document.activeElement === q;
   const dupG = new Set(); ST.bigfiles.forEach(x => x.dupGroup && dupG.add(x.dupGroup));
@@ -136,6 +146,7 @@ function drawBatch() {
   b.classList.toggle('show', sel.length > 0);
   if (!sel.length) return;
   b.innerHTML = `<span>已选 <b class="n">${sel.length}</b> 项，共 <b class="n">${fmt(sum(sel, x => x.size))}</b></span><span class="sp"></span>
+    <button class="btn" data-a="exp">导出清单</button>
     <button class="btn" data-a="none">取消选择</button>
     ${m.length ? `<button class="btn" data-a="bm"${ST.pinnedMissing ? ' disabled title="数据目录所在盘未连接，暂不可迁移"' : ''}>迁移 ${m.length} 项 · ${fmt(sum(m, x => x.size))}</button>` : ''}
     ${q.length ? `<button class="btn pri" data-a="bq">清理 ${q.length} 项 · ${fmt(sum(q, x => x.size))}</button>` : ''}`;
@@ -163,6 +174,12 @@ async function onDataClick(e) {
     }
     else if (act === 'all') { const p = visibleItems().filter(selectable), on = p.every(x => Data.sel.has(x.path)); p.forEach(x => on ? Data.sel.delete(x.path) : Data.sel.add(x.path)); drawRows(); }
     else if (act === 'none') { Data.sel.clear(); drawRows(); }
+    else if (act === 'exp') { // 导出勾选清单到剪贴板：删除/迁移前的存档核对
+      const sel = ST.items.concat(ST.bigfiles).filter(x => Data.sel.has(x.path));
+      const txt = `AIClean 勾选清单 ${new Date().toLocaleString('zh-CN', { hour12: false })}\n大小\t路径\t应用\n` +
+        sel.map(x => `${fmt(x.size)}\t${x.path}\t${x.app}`).join('\n');
+      copyText(txt, `已复制 ${sel.length} 行清单`);
+    }
     else if (act === 'g') { // 组头勾选：整类切换
       const g = visibleItems().filter(x => kindOf(x) === a.dataset.k && selectable(x));
       if (!g.length) return;
@@ -314,7 +331,9 @@ async function migrateFlowInner(list) {
   const need = sum(list, x => x.size), drives = targetDrives();
   if (!drives.length) return infoDlg({ title: '没有可以迁移到的磁盘', sub: '迁移需要另一块本地磁盘（固定磁盘、NTFS 格式）。U 盘、移动硬盘和 exFAT/FAT32 分区不支持。' });
   const fits = d => d.free > need * 1.05 + 512 * MB;
-  let pick = (drives.find(fits) || {}).letter || '';
+  /* 迁移目标盘记忆：默认沿用上次选过的盘（可用够的话），否则取剩余最大的 */
+  const last = Prefs.get('lastMigDrive', '');
+  let pick = (drives.find(x => x.letter === last && fits(x)) || drives.find(fits) || {}).letter || '';
   const step1 = () => new Promise(res => {
     const d = Dlg.open(`<h3>把 ${list.length} 项迁到哪个盘？</h3>
       <div class="sub">共 ${fmt(need)}。迁移后原位置会留一个链接，应用不需要任何设置就能照常使用。</div>
@@ -328,7 +347,7 @@ async function migrateFlowInner(list) {
     draw();
     $('#mf-opts', d).onclick = e => { const o = e.target.closest('.opt'); if (o) { pick = o.dataset.l; draw(); } };
     $('[data-x]', d).onclick = () => { Dlg.close(); res(false); };
-    $('[data-ok]', d).onclick = () => res(true);
+    $('[data-ok]', d).onclick = () => { Prefs.set('lastMigDrive', pick); res(true); };
   });
   if (!await step1()) return;
 
@@ -479,7 +498,7 @@ async function runDeepScan() {
   if (!r || !Array.isArray(r.items)) { toast('深度扫描失败：' + humanErr(r && r.error)); return; }
   const fresh = r.items.filter(x => x && x.path), have = new Set(ST.items.map(x => x.path));
   ST.items = ST.items.concat(fresh.filter(x => !have.has(x.path)));
-  if (fresh.length) Data.filter = 'rev';   // 深扫项全部落在「待确认」——直接切过去看结果
+  if (fresh.length) Data.filter = 'deep';  // 直接切到深扫分类视图看结果
   RENDER[ST.page] && RENDER[ST.page]();
   toast(fresh.length ? `深度扫描找到 ${fresh.length} 项，共 ${fmt(sum(fresh, x => x.size))}（请逐项确认）${cancelledNote(r)}` : '深度扫描没有发现新内容');
 }
