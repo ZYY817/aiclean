@@ -274,3 +274,42 @@ func TestMatchInstalled(t *testing.T) {
 		t.Fatal("精确名未命中")
 	}
 }
+
+// TestProgFilesOrphans Program Files 残留三重门控：
+// 未注册+大 → 报；自带卸载器 / 系统前缀 / 太小 → 不报。
+func TestProgFilesOrphans(t *testing.T) {
+	root := t.TempDir()
+	pf := filepath.Join(root, "Program Files")
+	pf86 := filepath.Join(root, "Program Files (x86)")
+	t.Setenv("PROGRAMFILES", pf)
+	t.Setenv("PROGRAMFILES(X86)", pf86)
+
+	mkbig(t, filepath.Join(pf, `NonsenseAppZQ\payload.bin`), 11<<20, 0)      // 未注册+大 → 报
+	mkbig(t, filepath.Join(pf, `RealAppZQ\unins000.exe`), 1<<20, 0)          // 带卸载器 → 不报
+	mkbig(t, filepath.Join(pf, `RealAppZQ\data.bin`), 11<<20, 0)
+	mkbig(t, filepath.Join(pf, `WindowsTestZQ\data.bin`), 11<<20, 0)         // 系统前缀 → 不报
+	mkfile(t, filepath.Join(pf86, `TinyZQ\a.txt`), 0)                        // 太小 → 不报
+
+	out := ProgFilesOrphans(nil)
+	var got []string
+	for _, it := range out {
+		got = append(got, it.Path)
+		if it.RuleID != "deep-orphan" || it.Action != "none" || !it.CanMigrate {
+			t.Fatalf("孤儿项字段不对: %+v", it)
+		}
+	}
+	has := func(sub string) bool {
+		for _, p := range got {
+			if strings.Contains(p, sub) {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(`NonsenseAppZQ`) {
+		t.Fatalf("漏报 Program Files 残留: %v", got)
+	}
+	if has(`RealAppZQ`) || has(`WindowsTestZQ`) || has(`TinyZQ`) {
+		t.Fatalf("门控失效误报: %v", got)
+	}
+}
