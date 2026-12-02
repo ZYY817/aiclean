@@ -1159,3 +1159,42 @@ func TestHunterRootsAndSkips(t *testing.T) {
 		t.Fatal("正常路径被误跳过")
 	}
 }
+
+// TestDirSizeScan 目录大小统计：正常合计、文件数上限截断、junction 不跟随重复计数。
+func TestDirSizeScan(t *testing.T) {
+	root := t.TempDir()
+	mk := func(rel string, n int64) {
+		p := filepath.Join(root, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		f, err := os.Create(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(n); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	mk(`a\1.bin`, 100)
+	mk(`a\2.bin`, 100)
+	mk(`b\3.bin`, 50)
+
+	sz, files, trunc := dirSizeScan(root, 10_000)
+	if sz != 250 || files != 3 || trunc {
+		t.Fatalf("normal: sz=%d files=%d trunc=%v", sz, files, trunc)
+	}
+	if _, _, tr := dirSizeScan(root, 2); !tr {
+		t.Fatal("cap should report truncated")
+	}
+	// junction 指向 a：跟随的话文件会被重复计数
+	ln := filepath.Join(root, "link")
+	os.MkdirAll(ln, 0o755)
+	if _, err := junction.Create(ln, filepath.Join(root, "a")); err != nil {
+		t.Skipf("junction 创建失败跳过: %v", err)
+	}
+	sz, files, _ = dirSizeScan(root, 10_000)
+	if files != 3 || sz != 250 {
+		t.Fatalf("junction must not be followed: files=%d sz=%d", files, sz)
+	}
+}

@@ -931,7 +931,8 @@ func driveUsage(a ...any) (any, error) {
 }
 
 // dirSizeScan 统计目录总大小：文件数超 maxFiles 提前截断（truncated=true）、
-// 不跟随 reparse/junction、可被 cancelScan 中断。
+// symlink/junction 不跟随不统计（Type() 零 syscall；大小属于链接目标，不在本目录）、
+// 可被 cancelScan 中断。
 func dirSizeScan(root string, maxFiles int64) (sz, files int64, truncated bool) {
 	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -940,13 +941,21 @@ func dirSizeScan(root string, maxFiles int64) (sz, files int64, truncated bool) 
 		if scanner.Cancelled() || files >= maxFiles {
 			return fs.SkipAll
 		}
-		if d.IsDir() {
-			if p != root && fileIsReparse(p) {
+		if d.Type()&fs.ModeSymlink != 0 {
+			if d.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
 		}
+		if d.IsDir() {
+			return nil
+		}
 		if fi, e := d.Info(); e == nil {
+			// reparse 条目（junction/云占位）有的连 Type() 都不带标记——
+			// 直接查属性位最稳；大小属于链接目标，不在本目录统计
+			if sys, ok := fi.Sys().(*syscall.Win32FileAttributeData); ok && sys.FileAttributes&0x400 != 0 {
+				return nil
+			}
 			sz += fi.Size()
 		}
 		files++
