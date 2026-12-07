@@ -901,7 +901,7 @@ func driveUsage(a ...any) (any, error) {
 				Size: sz, Files: nf, Note: note,
 				Risk: "review", RiskTxt: "待确认", Action: "none",
 				StatusTxt: "仅统计", State: "active", Category: "usage",
-				ReportOnly: true,
+				ReportOnly: true, NoMigrate: true, // 纯统计：顶层系统目录绝不能出现迁移按钮
 			})
 			if scanner.Cancelled() {
 				break
@@ -912,7 +912,7 @@ func driveUsage(a ...any) (any, error) {
 				RuleID: "drive-usage", App: "占用排行", Dir: root, Path: root + "（根目录散文件）",
 				Size: loose, Note: "根目录下不属于任何文件夹的散文件合计",
 				Risk: "review", RiskTxt: "待确认", Action: "none",
-				StatusTxt: "仅统计", State: "active", Category: "usage", ReportOnly: true,
+				StatusTxt: "仅统计", State: "active", Category: "usage", ReportOnly: true, NoMigrate: true,
 			})
 		}
 		sort.Slice(dirs, func(i, j int) bool { return dirs[i].Size > dirs[j].Size })

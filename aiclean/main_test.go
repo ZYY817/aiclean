@@ -1198,3 +1198,21 @@ func TestDirSizeScan(t *testing.T) {
 		t.Fatalf("junction must not be followed: files=%d sz=%d", files, sz)
 	}
 }
+
+// TestDriveUsageNoMigrate 占用排行项（reportOnly+noMigrate）必须被迁移守卫拒收——
+// reportOnly 项前端会渲染「搬到其他盘」，没有 noMigrate 兜底系统顶层目录会被迁。
+func TestDriveUsageNoMigrate(t *testing.T) {
+	scanMu.Lock()
+	lastScan = map[string]model.ScanItem{
+		normPath(`C:\Windows`): {Path: `C:\Windows`, State: "active", ReportOnly: true, NoMigrate: true},
+	}
+	scanMu.Unlock()
+	defer func() {
+		scanMu.Lock()
+		lastScan = map[string]model.ScanItem{}
+		scanMu.Unlock()
+	}()
+	if _, err := guardPathMig(`C:\Windows`); err == nil {
+		t.Fatal("reportOnly+noMigrate item must be rejected by migrate guard")
+	}
+}
