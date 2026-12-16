@@ -31,7 +31,7 @@ RENDER.data = function (arg) {
 };
 
 /* 深扫子类筛选：deep 伪筛选器按 ruleId 前缀/精确匹配（空文件夹/垃圾/残留/死链/安装包） */
-const DEEP_SUB = { 'deep-empty': '空文件夹', 'deep-junk': '垃圾文件', 'deep-orphan': '卸载残留', 'deep-lnk': '失效快捷方式', 'deep-installer': '过期安装包' };
+const DEEP_SUB = { 'deep-empty': '空文件夹', 'deep-junk': '垃圾文件', 'deep-orphan': '卸载残留', 'deep-lnk': '失效快捷方式', 'deep-installer': '过期安装包', 'deep-arcredun': '冗余压缩包', 'deep-fragcache': '碎片缓存', 'deep-ageddir': '陈旧工作区' };
 const isDeepF = f => f === 'deep' || f.startsWith('deep-');
 const deepMatch = (it, f) => f === 'deep' ? /^deep-/.test(it.ruleId || '') : isDeepF(f) ? it.ruleId === f : kindOf(it) === f;
 

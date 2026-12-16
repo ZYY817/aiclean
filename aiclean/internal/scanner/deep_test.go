@@ -4,6 +4,7 @@ package scanner
 
 import (
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -272,6 +273,95 @@ func TestMatchInstalled(t *testing.T) {
 	}
 	if !matchInstalled("microsoftedge", inst) {
 		t.Fatal("精确名未命中")
+	}
+}
+
+// TestDeepArcRedun 冗余压缩包：同名解压目录存在才报；
+// 无同名目录 / 体积不足 / 目录为空 → 不报。
+func TestDeepArcRedun(t *testing.T) {
+	root := t.TempDir()
+	mkfile(t, filepath.Join(root, `Game\data.bin`), 0)
+	mkbig(t, filepath.Join(root, `Game.zip`), 30<<20, 0)          // 同名目录+大 → 报
+	mkbig(t, filepath.Join(root, `Pack.part01.rar`), 30<<20, 0)   // part 后缀 → stem=Pack → 报
+	mkfile(t, filepath.Join(root, `Pack\g.bin`), 0)
+	mkbig(t, filepath.Join(root, `alone.zip`), 30<<20, 0)         // 无同名目录 → 不报
+	mkbig(t, filepath.Join(root, `Small.zip`), 1<<20, 0)          // 太小 → 不报
+	os.MkdirAll(filepath.Join(root, `Small`), 0o755)
+	mkbig(t, filepath.Join(root, `Empty.zip`), 30<<20, 0)         // 同名目录但为空 → 不报
+	os.MkdirAll(filepath.Join(root, `Empty`), 0o755)
+
+	var arc []string
+	for _, it := range DeepScan(nil, []string{root}) {
+		if it.RuleID == "deep-arcredun" {
+			arc = append(arc, it.Path)
+		}
+	}
+	has := func(s string) bool {
+		for _, p := range arc {
+			if strings.EqualFold(p, s) {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(filepath.Join(root, `Game.zip`)) || !has(filepath.Join(root, `Pack.part01.rar`)) {
+		t.Fatalf("漏报冗余压缩包: %v", arc)
+	}
+	if len(arc) != 2 {
+		t.Fatalf("边界失效误报: %v", arc)
+	}
+}
+
+// TestDeepFragCache 碎片缓存目录：海量同后缀小碎片 → 报；混合目录不报。
+func TestDeepFragCache(t *testing.T) {
+	old := fragMinFiles
+	fragMinFiles = 5
+	defer func() { fragMinFiles = old }()
+
+	root := t.TempDir()
+	hd := filepath.Join(root, "87af2255")
+	for i := 0; i < 9; i++ {
+		mkfile(t, filepath.Join(hd, fmt.Sprintf("s%04d.ts", i)), 0)
+	}
+	mkfile(t, filepath.Join(hd, "idx.txt"), 0) // 9/10=0.9 恰好达标
+	md := filepath.Join(root, "mixed")
+	for i := 0; i < 5; i++ {
+		mkfile(t, filepath.Join(md, fmt.Sprintf("a%d.ts", i)), 0)
+		mkfile(t, filepath.Join(md, fmt.Sprintf("b%d.mp4", i)), 0)
+	}
+
+	var fc []string
+	for _, it := range DeepScan(nil, []string{root}) {
+		if it.RuleID == "deep-fragcache" {
+			fc = append(fc, it.Path)
+		}
+	}
+	if len(fc) != 1 || !strings.EqualFold(fc[0], hd) {
+		t.Fatalf("碎片缓存目录判定错误: %v", fc)
+	}
+}
+
+// TestDeepAgedDir 陈旧工作区：tempish 父目录下整目录超龄+够大 → 报；
+// 有近期文件 / 体积不足 / 父目录名不像工作区 → 不报。
+func TestDeepAgedDir(t *testing.T) {
+	old := agedMinBytes
+	agedMinBytes = 1 << 20
+	defer func() { agedMinBytes = old }()
+
+	root := t.TempDir()
+	mkbig(t, filepath.Join(root, `temp\oldwork\a.bin`), 4<<20, 60) // temp 下超龄 → 报
+	mkbig(t, filepath.Join(root, `temp\newwork\b.bin`), 4<<20, 0)  // 近期动过 → 不报
+	mkbig(t, filepath.Join(root, `docs\oldwork\c.bin`), 4<<20, 60) // 父目录名不像 → 不报
+	mkfile(t, filepath.Join(root, `temp\tinyold\d.txt`), 60)       // 太小 → 不报
+
+	var ag []string
+	for _, it := range DeepScan(nil, []string{root}) {
+		if it.RuleID == "deep-ageddir" {
+			ag = append(ag, it.Path)
+		}
+	}
+	if len(ag) != 1 || !strings.EqualFold(ag[0], filepath.Join(root, `temp\oldwork`)) {
+		t.Fatalf("陈旧工作区判定错误: %v", ag)
 	}
 }
 
