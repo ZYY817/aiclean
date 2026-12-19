@@ -1,351 +1,167 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="ink">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AIClean · 面向 AI 应用的 C 盘清理工具</title>
-  <meta name="description" content="AIClean 扫描整盘占用，把 C 盘画成 198 个格子：缓存按住清理，各家 AI 应用的对话记录、模型文件原路径迁往其他盘。免费，开源，不联网。Windows 10/11 64 位，单文件 4.6 MB。">
-  <meta name="theme-color" content="#121516">
+  <title>AIClean · Windows 清理工具</title>
+  <meta name="description" content="AIClean 把整盘占用画成格子图，337 条规则分类清理缓存，深度扫描找出冗余压缩包与碎片缓存，AI 应用数据原路径迁往其他盘。免费、开源、单文件、不联网。">
+  <meta property="og:title" content="AIClean · Windows 清理工具">
+  <meta property="og:description" content="看清整盘占用，按住才删。免费、开源、单文件、不联网。">
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
-  <!-- 主题引导：在 CSS 生效前从 localStorage / URL 参数恢复主题，避免闪烁 -->
+  <link rel="stylesheet" href="styles/site.css">
   <script>
     (function () {
       try {
-        var q = new URLSearchParams(location.search).get('theme');
-        var t = q || localStorage.getItem('aiclean-site-theme');
-        if (t === 'fog' || t === 'ikb' || t === 'ink') {
-          document.documentElement.dataset.theme = t;
-        }
-      } catch (e) { /* localStorage 不可用时用默认 ink */ }
+        var l = new URLSearchParams(location.search).get('lang') || localStorage.getItem('aiclean-site-lang');
+        if (l === 'en') document.documentElement.lang = 'en';
+      } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="styles/tokens.css">
-  <link rel="stylesheet" href="styles/base.css">
-  <link rel="stylesheet" href="styles/layout.css">
-  <link rel="stylesheet" href="styles/components.css">
-  <link rel="stylesheet" href="styles/effects.css">
 </head>
 <body>
 
-  <!-- 滚动哨兵：越过它导航切毛玻璃态 -->
-  <div class="sentinel" aria-hidden="true"></div>
-
-  <header class="nav" id="nav">
-    <div class="nav__in">
-      <a class="nav__brand" href="#top" aria-label="AIClean 首页">
-        <svg width="18" height="18" viewBox="0 0 64 64" aria-hidden="true">
-          <rect x="5"  y="5"  width="25" height="25" rx="5" fill="var(--ink)"/>
-          <rect x="34" y="5"  width="25" height="25" rx="5" fill="var(--acc)"/>
-          <rect x="5"  y="34" width="25" height="25" rx="5" fill="none" stroke="var(--ink)" stroke-width="4"/>
-          <rect x="34" y="34" width="25" height="25" rx="5" fill="var(--ink)"/>
-        </svg>
-        AIClean
-      </a>
-      <nav class="nav__links" aria-label="页面导航">
-        <a href="#features">功能</a>
-        <a href="#themes">配色</a>
-        <a href="#safety">安全</a>
-        <a href="#download">下载</a>
-      </nav>
-      <div class="nav__right">
-        <div class="tdots" role="group" aria-label="切换页面主题">
-          <button class="tdot tdot--fog" data-theme-set="fog" aria-pressed="false" aria-label="雾白主题"></button>
-          <button class="tdot tdot--ikb" data-theme-set="ikb" aria-pressed="false" aria-label="克莱因蓝主题"></button>
-          <button class="tdot tdot--ink" data-theme-set="ink" aria-pressed="false" aria-label="夜墨主题"></button>
-        </div>
-        <a class="btn btn--solid nav__cta" href="https://github.com/ZYY817/aiclean/releases/latest">免费下载</a>
-      </div>
+<header class="nav">
+  <div class="nav__in">
+    <a class="nav__brand" href="#top">
+      <svg width="20" height="20" viewBox="0 0 64 64" aria-hidden="true">
+        <rect x="5"  y="5"  width="25" height="25" rx="5" fill="currentColor"/>
+        <rect x="34" y="5"  width="25" height="25" rx="5" fill="var(--acc)"/>
+        <rect x="5"  y="34" width="25" height="25" rx="5" fill="none" stroke="currentColor" stroke-width="4"/>
+        <rect x="34" y="34" width="25" height="25" rx="5" fill="currentColor"/>
+      </svg>
+      AIClean
+    </a>
+    <nav class="nav__links">
+      <a href="#features"><span class="zh">功能</span><span class="en">Features</span></a>
+      <a href="#shots"><span class="zh">界面</span><span class="en">Screenshots</span></a>
+      <a href="#safety"><span class="zh">安全</span><span class="en">Safety</span></a>
+      <a href="#download"><span class="zh">下载</span><span class="en">Download</span></a>
+    </nav>
+    <div class="nav__right">
+      <button class="langbtn" id="langBtn" type="button" aria-label="Switch language">EN</button>
+      <a class="btn btn--ghost" href="https://github.com/ZYY817/aiclean">GitHub</a>
+      <a class="btn" href="https://github.com/ZYY817/aiclean/releases/latest/download/AIClean.exe"><span class="zh">免费下载</span><span class="en">Download</span></a>
     </div>
-  </header>
+  </div>
+</header>
 
-  <main>
+<main id="top">
 
-    <!-- ======================= 屏 1 · 这是什么（不钉住） =======================
-         访客不滚动就要知道：这是什么软件，长什么样，在哪下载。 -->
-    <section class="hero" id="top" aria-labelledby="hero-t">
-      <div class="gridbg" id="gridbg" aria-hidden="true"></div>
-      <div class="hero__in">
-        <p class="hero__eyebrow mono">AIClean · Windows C 盘清理工具</p>
-        <h1 class="h1" id="hero-t">面向 AI 应用的 C 盘清理工具。</h1>
-        <p class="hero__d">扫描整盘占用，画成 198 个格子。缓存按住清理；各家 AI 应用的对话记录、模型文件，原路径迁往其他盘。</p>
-        <div class="hero__ctas">
-          <a class="btn btn--solid" href="https://github.com/ZYY817/aiclean/releases/latest">免费下载</a>
-          <a class="tlink" href="https://github.com/ZYY817/aiclean">看源码 <span class="arr" aria-hidden="true">→</span></a>
-        </div>
-        <p class="hero__meta mono"><span>Windows 10/11 64 位</span><span>单文件 4.6 MB</span><span>不联网</span></p>
+  <!-- 是什么 + 下载入口：首屏不滚动就看完 -->
+  <section class="hero">
+    <div class="hero__in">
+      <p class="eyebrow"><span class="zh">AIClean · Windows 清理工具</span><span class="en">AIClean · Windows cleaner</span></p>
+      <h1><span class="zh">看清整盘占用，<br>按住才删。</span><span class="en">See what fills your drive.<br>Delete only what you confirm.</span></h1>
+      <p class="hero__d"><span class="zh">全盘扫描画成格子图，谁占了多少一目了然。337 条规则清缓存，深度扫描找出冗余压缩包、碎片缓存和陈旧文件，AI 应用数据原路径迁往其他盘。</span><span class="en">A full-drive scan drawn as a labeled grid. 337 rules clean caches; deep scan finds redundant archives, fragment caches and stale data; heavy AI-app data migrates to another drive without changing paths.</span></p>
+      <div class="hero__ctas">
+        <a class="btn btn--big" href="https://github.com/ZYY817/aiclean/releases/latest/download/AIClean.exe"><span class="zh">免费下载 AIClean</span><span class="en">Download AIClean</span></a>
+        <a class="btn btn--big btn--ghost" href="https://github.com/ZYY817/aiclean"><span class="zh">查看源码</span><span class="en">Source code</span></a>
       </div>
-      <div class="hero__shot" data-scrub="view">
-        <div class="win__bar" aria-hidden="true"><i></i><i></i><i></i></div>
-        <img id="heroShot" src="assets/home.png" alt="AIClean 总览页：C 盘占用 96%，198 个格子标出每块空间归属" width="2452" height="1626">
-      </div>
-    </section>
-
-    <!-- ======================= 屏 2 · 三件事（半屏高） ======================= -->
-    <section class="trio" aria-label="它做三件事">
-      <div class="t"><b>看清</b><p>全盘扫描后画成 198 个格子，每一格是谁占的、占了多少，都有标注。</p></div>
-      <div class="t"><b>清掉</b><p>缓存按住即清。清理前先查占用，不影响运行中的软件。</p></div>
-      <div class="t"><b>搬走</b><p>AI 应用的对话记录、模型文件等大文件夹迁往其他盘，原位保留链接，随时可迁回。</p></div>
-    </section>
-
-    <!-- ======================= 屏 2 · 演示（钉住，三步） =======================
-         格子图是主角，固定在屏幕中央。五类占用连成整块，外侧引线标注常驻。
-         第 1 步五类轮流高亮，第 2 步蓝格逐个腾出，第 3 步白格飞进 D 盘。 -->
-    <section class="demo" id="demo" data-scrub="pin" aria-labelledby="demo-t">
-      <div class="demo__stage">
-        <div class="demo__corner">
-          <button class="gbtn" id="autoBtn" type="button">▶ 自动演示</button>
-          <span class="demo__ind mono" id="demoInd">1 / 3</span>
-        </div>
-
-        <header class="demo__head">
-          <h2 class="demo__t" id="demo-t">五种格子，对应五种处理方式</h2>
-          <p class="demo__d" id="demoD">AIClean 打开即扫描，扫描结果就画成这张图。</p>
-        </header>
-
-        <div class="gmapwrap" id="gmapwrap">
-          <div class="gmap cells" id="gmap" data-f="" aria-hidden="true"></div>
-          <div class="sheen" id="sheen" aria-hidden="true"></div>
-          <svg class="flypath" id="flypath" aria-hidden="true"></svg>
-          <div class="disk__beam" aria-hidden="true"></div>
-          <div class="gtip" id="gtip" aria-hidden="true"></div>
-
-          <!-- 引线标注：一直在，不淡出。--ty 是标注线在格图里的纵向位置 -->
-          <span class="glabel" data-g="sys"     data-side="r" style="--ty:31.8%">系统占用 <b>114.8 GB</b></span>
-          <span class="glabel" data-g="stat"    data-side="l" style="--ty:68.2%">仅统计 <b>36.3 GB</b></span>
-          <span class="glabel" data-g="clean"   data-side="r" style="--ty:77.3%">可清理 <b>18.2 GB</b></span>
-          <span class="glabel" data-g="busy"    data-side="l" style="--ty:86.4%">正在使用 <b>6.81 GB</b></span>
-          <span class="glabel" data-g="confirm" data-side="r" style="--ty:86.4%">待确认 <b>10.8 GB</b></span>
-          <span class="glabel" data-g="free"    data-side="l" style="--ty:95.5%">空闲 <b>8.32 GB</b></span>
-          <span class="glabel" data-g="move"    data-side="r" style="--ty:95.5%">建议迁移 <b>2.89 GB</b></span>
-
-          <!-- 右侧：累计读数 + D 盘方框 -->
-          <div class="demo__read" id="demoRead"><span class="demo__readl">已腾出</span><b id="freedN">0.0</b><i>GB</i></div>
-          <div class="dbox" id="dbox"><span class="dbox__lbl mono">D 盘</span><div class="dbox__cells"><i></i><i></i><i></i></div></div>
-        </div>
-
-        <!-- 窄屏时的标注（替代引线） -->
-        <div class="demo__chips" id="demoChips" aria-hidden="true">
-          <span data-g="sys">系统 114.8</span><span data-g="stat">统计 36.3</span><span data-g="clean">可清 18.2</span><span data-g="busy">占用 6.81</span><span data-g="confirm">待确认 10.8</span><span data-g="move">迁移 2.89</span>
-        </div>
-
-        <div class="occwrap"><span class="occlab mono">已占用 <b id="occPct">96</b>%</span><div class="occbar"><i id="occFill"></i></div></div>
-
-        <div class="demo__tail" id="demoTail">
-          <button class="gbtn cmpt" id="cmpBtn" type="button"><span class="cmpt__a">清理前</span><i class="cmpt__sw"></i><span class="cmpt__b">清理后</span></button>
-          <p class="demo__result" id="demoRes">这台电脑腾出了 <b>21.1 GB</b>，可用空间从 8.32 GB 变成 29.4 GB</p>
-        </div>
-
-        <!-- 减动效模式：静态前后对比，不播动画 -->
-        <div class="demo__rm">
-          <div class="rmcol"><p class="mono">清理前</p><div class="rmgrid cells" id="rmBefore"></div></div>
-          <div class="rmcol"><p class="mono">清理后</p><div class="rmgrid cells" id="rmAfter"></div></div>
-          <p class="demo__result">这台电脑腾出了 <b>21.1 GB</b>，可用空间从 8.32 GB 变成 29.4 GB</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- ======================= 屏 4 · 六个功能（正常滚动，卡片堆叠） ======================= -->
-    <section class="feats" id="features" aria-labelledby="feat-t">
-      <h2 class="feats__t" id="feat-t">六项功能</h2>
-      <div class="feats__stack">
-
-        <article class="fcard" style="--i:0">
-          <div class="fcard__in">
-            <span class="fcard__no mono" aria-hidden="true">01</span>
-            <h3 class="fcard__t">格子地图</h3>
-            <p class="fcard__d">整块盘画成一张图，一格约 1 GB。指针停在任意一格，即显示其归属软件与占用大小。</p>
-            <div class="fcard__viz"><div class="cardmap" id="cardmap" aria-hidden="true"></div></div>
-          </div>
-        </article>
-
-        <article class="fcard" style="--i:1">
-          <div class="fcard__in">
-            <span class="fcard__no mono" aria-hidden="true">02</span>
-            <h3 class="fcard__t">分类清理</h3>
-            <p class="fcard__d">内置 228 条规则，覆盖各家 AI 应用、开发环境和常见软件的缓存位置；未收录的 Electron 应用自动补查。300 MB 以上大文件单独列出，重复文件按指纹比对。</p>
-            <div class="fcard__viz">
-              <div class="rows mono" aria-hidden="true">
-                <div><span>NVIDIA DXCache</span><b>10.5 GB</b></div>
-                <div><span>DirectX 着色器缓存</span><b>4.05 GB</b></div>
-                <div><span>Playwright</span><b>718 MB</b></div>
-                <div><span>Go 编译缓存</span><b>358 MB</b></div>
-              </div>
-            </div>
-          </div>
-        </article>
-
-        <article class="fcard" style="--i:2">
-          <div class="fcard__in">
-            <span class="fcard__no mono" aria-hidden="true">03</span>
-            <h3 class="fcard__t">迁移</h3>
-            <p class="fcard__d">AI 应用的对话记录、模型文件等大文件夹迁往其他盘，对软件而言路径始终不变。迁移分复制、校验、备份、建链接、验证五步，任何一步出错自动还原。</p>
-            <div class="fcard__viz"><ol class="chain mono" aria-hidden="true"><li>复制</li><li>校验</li><li>备份</li><li>建链接</li><li>验证</li></ol></div>
-          </div>
-        </article>
-
-        <article class="fcard" style="--i:3">
-          <div class="fcard__in">
-            <span class="fcard__no mono" aria-hidden="true">04</span>
-            <h3 class="fcard__t">定时清理</h3>
-            <p class="fcard__d">基于 Windows 计划任务，仅清理低风险缓存，周期自定。开启时会先弹窗列出将清理的内容。</p>
-            <div class="fcard__viz"><div class="switch mono" aria-hidden="true"><span>定时清理</span><i></i><b>默认关闭</b></div></div>
-          </div>
-        </article>
-
-        <article class="fcard" style="--i:4">
-          <div class="fcard__in">
-            <span class="fcard__no mono" aria-hidden="true">05</span>
-            <h3 class="fcard__t">残留区和日志</h3>
-            <p class="fcard__d">暂时无法删除的文件先进入残留区，可重试、可恢复，逾期自动清除。每一次操作均写入日志。</p>
-            <div class="fcard__viz">
-              <div class="rows mono" aria-hidden="true">
-                <div><span>清理</span><b>已记录</b></div>
-                <div><span>迁移</span><b>已记录</b></div>
-                <div><span>迁回</span><b>已记录</b></div>
-                <div><span>删除备份</span><b>已记录</b></div>
-              </div>
-            </div>
-          </div>
-        </article>
-
-        <article class="fcard" style="--i:5">
-          <div class="fcard__in">
-            <span class="fcard__no mono" aria-hidden="true">06</span>
-            <h3 class="fcard__t">卸载</h3>
-            <p class="fcard__d">卸载时一并移除自身创建的内容。选择保留的数据会在桌面生成清单，标明存放位置。</p>
-            <div class="fcard__viz"><ul class="gone mono" aria-hidden="true"><li>计划任务</li><li>开机自启</li><li>数据目录</li><li>注册表项</li></ul></div>
-          </div>
-        </article>
-
-      </div>
-    </section>
-
-    <!-- ======================= 字带 ======================= -->
-    <div class="band" data-scrub="view" aria-label="228 条规则，单文件 4.6 MB，0 次联网，源码公开">
-      <p class="band__row band__row--a" aria-hidden="true">228 条规则<i></i>4.6 MB<i></i>0 次联网<i></i>源码公开<i></i>228 条规则<i></i>4.6 MB<i></i>0 次联网<i></i>源码公开</p>
-      <p class="band__row band__row--b" aria-hidden="true">按住才删<i></i>搬走能搬回<i></i>不用安装<i></i>按住才删<i></i>搬走能搬回<i></i>不用安装<i></i>按住才删</p>
+      <p class="meta"><span class="zh">Windows 10/11 64 位</span><span class="en">Windows 10/11 64-bit</span><i></i><span class="zh">单文件约 5 MB</span><span class="en">Single ~5 MB file</span><i></i><span class="zh">完全不联网</span><span class="en">Fully offline</span><i></i><span class="zh">开源</span><span class="en">Open source</span></p>
     </div>
-
-    <!-- ======================= 屏 4 · 主题从中心扩散 =======================
-         三套主题用 clip-path 圆从屏幕中心扩散重上色；
-         截图居中跟鼠标轻斜，巨型主题名垫在后面。 -->
-    <section class="faces" id="themes" data-scrub="pin" aria-labelledby="themes-t">
-      <h2 class="sr-only" id="themes-t">三套配色：雾白、克莱因蓝、夜墨</h2>
-      <div class="faces__stage">
-
-        <div class="face theme-fog" data-face="0">
-          <span class="face__big" aria-hidden="true">雾白</span>
-          <div class="win"><div class="win__bar" aria-hidden="true"><i></i><i></i><i></i></div>
-            <img src="assets/home.png" alt="AIClean 雾白主题的总览页" width="2452" height="1626">
-          </div>
-          <div class="face__txt">
-            <p class="face__k mono">配色 1 / 3</p>
-            <p class="face__t">雾白</p>
-            <p class="face__d">明亮的日间主题，长时间使用不刺眼。</p>
-          </div>
-        </div>
-
-        <div class="face theme-ikb" data-face="1">
-          <span class="face__big" aria-hidden="true">克莱因蓝</span>
-          <div class="win"><div class="win__bar" aria-hidden="true"><i></i><i></i><i></i></div>
-            <img src="assets/home-ikb.png" alt="AIClean 克莱因蓝主题的总览页" width="2452" height="1626">
-          </div>
-          <div class="face__txt">
-            <p class="face__k mono">配色 2 / 3</p>
-            <p class="face__t">克莱因蓝</p>
-            <p class="face__d">整屏深蓝底，重点信息以荧光黄标出。</p>
-          </div>
-        </div>
-
-        <div class="face theme-ink" data-face="2">
-          <span class="face__big" aria-hidden="true">夜墨</span>
-          <div class="win"><div class="win__bar" aria-hidden="true"><i></i><i></i><i></i></div>
-            <img src="assets/home-ink.png" alt="AIClean 夜墨主题的总览页" width="2452" height="1626">
-          </div>
-          <div class="face__txt">
-            <p class="face__k mono">配色 3 / 3</p>
-            <p class="face__t">夜墨</p>
-            <p class="face__d">适合夜间使用。本页右上角三个小方块可同步换色。</p>
-          </div>
-        </div>
-
-      </div>
-    </section>
-
-    <!-- ======================= 屏 7 · 安全（正常滚动，居中竖排） ======================= -->
-    <section class="safe" id="safety" aria-labelledby="safe-t">
-      <h2 class="safe__t" id="safe-t">凭什么敢让它动 C 盘</h2>
-      <ol class="safe__list" id="safeSeq">
-        <li class="safe__item">
-          <h3 class="safe__big">按住几秒才执行</h3>
-          <p class="safe__d">直接删除、清空回收站、删除迁移备份均不可恢复，按钮须按住数秒方生效，中途松手即取消。</p>
-        </li>
-        <li class="safe__item">
-          <h3 class="safe__big">动手前先查占用</h3>
-          <p class="safe__d">删除与迁移之前先检测目标是否被程序占用，占用中的跳过，待程序关闭后再处理。</p>
-        </li>
-        <li class="safe__item">
-          <h3 class="safe__big">迁移失败自动还原</h3>
-          <p class="safe__d">迁移分复制、校验、备份、建链接、验证五步，任一步失败均自动回退，原数据不受损。</p>
-        </li>
-        <li class="safe__item">
-          <h3 class="safe__big">删备份前先校验</h3>
-          <p class="safe__d">删除迁移备份前，先确认链接指向正确、目标数据完整，任一校验不通过则不执行。</p>
-        </li>
-        <li class="safe__item">
-          <h3 class="safe__big">首次运行先看说明</h3>
-          <p class="safe__d">首次运行会先弹出使用说明，明确列出不可恢复的操作，阅读后再开始使用。</p>
-        </li>
-        <li class="safe__item">
-          <h3 class="safe__big">只动本轮扫描结果</h3>
-          <p class="safe__d">可操作范围仅限当次扫描出的目录，过程中不会临时增加其他路径。</p>
-        </li>
-      </ol>
-    </section>
-
-    <!-- ======================= 屏 6 · 下载：清空的盘 ======================= -->
-    <section class="dl" id="download" aria-labelledby="dl-t">
-      <div class="dl__grid cells" id="dlgrid" aria-hidden="true"></div>
-      <div class="dl__in">
-        <h2 class="dl__t" id="dl-t" data-rv>4.6 MB，<br>下完双击就能用。</h2>
-        <p class="dl__meta mono" data-rv>v1.0.0 · 免费 · 开源 · 不用安装</p>
-        <div class="holdzone" data-rv>
-          <a class="holdbtn" id="holdbtn" href="https://github.com/ZYY817/aiclean/releases/latest"
-             aria-label="按住约一秒下载 AIClean" data-hold="650">
-            <span class="holdbtn__fill" aria-hidden="true"></span>
-            <span class="holdbtn__label">按住，下载</span>
-            <span class="holdbtn__hint">和软件里一样</span>
-            <span class="holdbtn__pips" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-          </a>
-          <p class="dl__alt">也可以直接前往 <a href="https://github.com/ZYY817/aiclean/releases/latest">Releases 页面</a> 下载。</p>
-        </div>
-        <p class="dl__sys mono" data-rv><span>AIClean.exe</span><span>Windows 10/11 64 位</span><span>需要管理员权限时会提示</span></p>
-      </div>
-    </section>
-  </main>
-
-  <!-- ======================= 页脚（锁 ink） ======================= -->
-  <footer class="footer theme-ink" data-scrub="view">
-    <div class="wrap">
-      <div class="footer__top">
-        <p class="footer__slogan">使用中遇到问题，可以到 B 站给 UP 主留言。</p>
-        <div class="footer__author">
-          <p class="name">智宇丶817</p>
-          <p class="role">B 站 UP 主，分享软件和问题解决办法</p>
-          <a href="https://space.bilibili.com/41173761">space.bilibili.com/41173761 →</a>
-        </div>
-      </div>
-      <div class="footer__bar">
-        <span>© 2026 AIClean</span>
-        <span class="spacer"></span>
-        <a href="https://github.com/ZYY817/aiclean">GitHub 源码</a>
-        <a href="https://github.com/ZYY817/aiclean/releases/latest">Releases</a>
-        <a href="#top">回到顶部 ↑</a>
-      </div>
+    <div class="hero__shot win">
+      <div class="win__bar"><i></i><i></i><i></i></div>
+      <img src="assets/home.png" alt="AIClean 总览页：C 盘占用画成格子图，每块空间标出归属" width="2452" height="1626">
     </div>
-    <div class="footer__mark" aria-hidden="true">AICLEAN</div>
-  </footer>
+  </section>
 
-  <script type="module" src="scripts/main.js"></script>
+  <!-- 能干什么：一二三四五六 -->
+  <section class="feats" id="features">
+    <p class="eyebrow"><span class="zh">它能做什么</span><span class="en">What it does</span></p>
+    <h2><span class="zh">六件事，件件见底</span><span class="en">Six jobs, all transparent</span></h2>
+    <div class="feats__grid">
+
+      <article class="fcard">
+        <span class="fcard__no">01</span>
+        <h3><span class="zh">整盘占用，一眼看清</span><span class="en">See the whole drive</span></h3>
+        <p><span class="zh">扫描结果画成格子图，一格约 1 GB，指上去就知道是谁占的。「占用排行」再把各盘顶层目录按大小列榜。</span><span class="en">The scan draws a grid map — about 1 GB per cell, hover to see the owner. A usage ranking sorts every drive's top-level folders by size.</span></p>
+      </article>
+
+      <article class="fcard">
+        <span class="fcard__no">02</span>
+        <h3><span class="zh">分类清理，按住才删</span><span class="en">Rule-based cleanup, hold to confirm</span></h3>
+        <p><span class="zh">内置 337 条规则，覆盖各家 AI 应用、开发环境和常见软件的缓存与注册表残留。清理先查文件锁，按住确认才执行。</span><span class="en">337 built-in rules cover AI apps, dev toolchains and common software — caches and registry leftovers. Locks are checked first; cleaning needs a hold-to-confirm.</span></p>
+      </article>
+
+      <article class="fcard">
+        <span class="fcard__no">03</span>
+        <h3><span class="zh">深度扫描，找到规则之外的</span><span class="en">Deep scan beyond the rules</span></h3>
+        <p><span class="zh">空文件夹、失效快捷方式、过期安装包、已解压的冗余压缩包、流媒体碎片缓存、超龄未动的测试工作区——全部逐项列出，人工确认。</span><span class="en">Empty folders, broken shortcuts, stale installers, already-extracted archives, streaming fragment caches, and untouched scratch workdirs — each listed for your review.</span></p>
+      </article>
+
+      <article class="fcard">
+        <span class="fcard__no">04</span>
+        <h3><span class="zh">大文件与重复文件猎手</span><span class="en">Big-file & duplicate hunters</span></h3>
+        <p><span class="zh">300 MB 以上大文件单独列出；重复文件按尺寸加指纹比对，一键去重每组留最新。所有猎手支持选盘扫描、随时取消。</span><span class="en">Files over 300 MB are listed separately; duplicates are matched by size plus fingerprint, one click keeps the newest of each group. Every hunter lets you pick drives and cancel mid-scan.</span></p>
+      </article>
+
+      <article class="fcard">
+        <span class="fcard__no">05</span>
+        <h3><span class="zh">数据迁移，路径不变</span><span class="en">Move data, keep the path</span></h3>
+        <p><span class="zh">AI 应用的对话记录、模型文件迁往其他盘，软件看到的路径始终不变。复制、校验、备份、建链接、验证五步，任何一步出错自动还原，随时可迁回。</span><span class="en">AI chat history and model files move to another drive while apps keep the same path. Five steps — copy, verify, backup, link, validate — auto-rollback on any failure, reversible anytime.</span></p>
+      </article>
+
+      <article class="fcard">
+        <span class="fcard__no">06</span>
+        <h3><span class="zh">删除有兜底</span><span class="en">Deletion with a safety net</span></h3>
+        <p><span class="zh">删不掉的进残留区，可重试可恢复。批量删除可选先建系统还原点。每一次清理、迁移、迁回都写进日志。</span><span class="en">Undeletable items go to a quarantine area — retryable and restorable. Batch deletion can create a system restore point first. Every operation is logged.</span></p>
+      </article>
+
+    </div>
+  </section>
+
+  <!-- 界面 -->
+  <section class="shots" id="shots">
+    <p class="eyebrow"><span class="zh">界面</span><span class="en">Screenshots</span></p>
+    <h2><span class="zh">打开就是扫描结果</span><span class="en">Results on launch</span></h2>
+    <div class="shots__grid">
+      <figure class="win">
+        <div class="win__bar"><i></i><i></i><i></i></div>
+        <img src="assets/home.png" alt="总览页：格子图与六类占用" width="2452" height="1626" loading="lazy">
+        <figcaption><span class="zh">总览页 · 格子图按类分色</span><span class="en">Overview · color-coded grid</span></figcaption>
+      </figure>
+      <figure class="win">
+        <div class="win__bar"><i></i><i></i><i></i></div>
+        <img src="assets/data.png" alt="数据页：逐项勾选清理" width="2452" height="1626" loading="lazy">
+        <figcaption><span class="zh">数据页 · 逐项勾选、逐条确认</span><span class="en">Data · per-item selection</span></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 为什么敢用 -->
+  <section class="safe" id="safety">
+    <p class="eyebrow"><span class="zh">为什么敢用</span><span class="en">Why it's safe</span></p>
+    <h2><span class="zh">清理工具的第一要务是不添乱</span><span class="en">A cleaner must never cause harm</span></h2>
+    <ul class="safe__list">
+      <li><b><span class="zh">按住才删</span><span class="en">Hold to delete</span></b><span class="zh">确认弹窗逐项列出清单，按住数秒才执行，不会误触。</span><span class="en">A dialog lists every item; a seconds-long hold runs it. No accidental clicks.</span></li>
+      <li><b><span class="zh">启发式一律待确认</span><span class="en">Heuristics need review</span></b><span class="zh">深度扫描的发现永远不进自动清理，逐项人工勾选。</span><span class="en">Deep-scan findings never enter auto-clean — you check each one.</span></li>
+      <li><b><span class="zh">出错自动还原</span><span class="en">Auto-rollback</span></b><span class="zh">迁移五步任一步失败即回滚；批量删除可先建系统还原点。</span><span class="en">Any failed migration step rolls back; batch deletes can snapshot a restore point first.</span></li>
+      <li><b><span class="zh">完全不联网</span><span class="en">Fully offline</span></b><span class="zh">无遥测、无账号、无云同步；源码公开，行为可审。</span><span class="en">No telemetry, no account, no cloud. Open source — auditable behavior.</span></li>
+    </ul>
+  </section>
+
+  <!-- 下载 -->
+  <section class="dl" id="download">
+    <h2><span class="zh">免费下载</span><span class="en">Free download</span></h2>
+    <p><span class="zh">单文件 exe，双击即用，不写注册表不留安装残留。</span><span class="en">A single exe — double-click and it runs. No installer, no leftovers.</span></p>
+    <div class="dl__ctas">
+      <a class="btn btn--big" href="https://github.com/ZYY817/aiclean/releases/latest/download/AIClean.exe"><span class="zh">下载 AIClean.exe</span><span class="en">Get AIClean.exe</span></a>
+      <a class="btn btn--big btn--ghost" href="https://github.com/ZYY817/aiclean/releases"><span class="zh">历史版本</span><span class="en">All releases</span></a>
+    </div>
+    <p class="meta"><span class="zh">Windows 10/11 64 位</span><span class="en">Windows 10/11 64-bit</span><i></i><span class="zh">约 5 MB</span><span class="en">~5 MB</span><i></i><span class="zh">SHA256 校验值随版本发布</span><span class="en">SHA256 published per release</span></p>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <span>AIClean</span>
+  <nav>
+    <a href="https://github.com/ZYY817/aiclean">GitHub</a>
+    <a href="https://github.com/ZYY817/aiclean/releases"><span class="zh">更新日志</span><span class="en">Releases</span></a>
+    <a href="https://github.com/ZYY817/aiclean/issues"><span class="zh">问题反馈</span><span class="en">Issues</span></a>
+  </nav>
+</footer>
+
+<script src="scripts/lang.js"></script>
 </body>
 </html>
