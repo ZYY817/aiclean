@@ -106,6 +106,38 @@ const tests = `
   t('sum ai 含 stat', s.ai === 40 * GB);               // 10+5+2+3+20
   t('sum listAll', s.listAll === 6);                   // 4 可处理 + 1 已迁移 + 1 仅统计
 
+  /* 多盘视角：driveOfPath / onDrive / 汇总与数据页按盘过滤 */
+  t('driveOfPath C',     driveOfPath('C:\\\\x') === 'C');
+  t('driveOfPath d',     driveOfPath('d:\\\\steam') === 'D');
+  t('driveOfPath reg→C', driveOfPath('reg:HKCU\\\\xx') === 'C');
+  t('driveOfPath empty', driveOfPath('') === 'C');
+  ST.selDrive = 'C';
+  t('onDrive c-item',  onDrive(it({ path: 'C:\\\\a' })));
+  t('!onDrive d-item', !onDrive(it({ path: 'D:\\\\b' })));
+  ST.items = [it({ action: 'clean', size: 10 * GB, path: 'C:\\\\a' }),
+              it({ action: 'clean', size: 7 * GB, path: 'D:\\\\steamlib' }),
+              it({ action: 'migrate', size: 5 * GB, path: 'C:\\\\b' })];
+  ST.selDrive = 'C';
+  const sc = summary();
+  t('C view counts only C', sc.k.clean.n === 1 && sc.k.clean.size === 10 * GB);
+  ST.selDrive = 'D';
+  const sdv = summary();
+  t('D view counts only D', sdv.k.clean.n === 1 && sdv.k.clean.size === 7 * GB);
+  t('D view mig empty', sdv.k.mig.n === 0);
+  Data.filter = 'all'; Data.q = '';
+  const visD = visibleItems();
+  t('visibleItems D only', visD.length === 1 && visD[0].path.indexOf('D:') === 0);
+  ST.selDrive = 'C';
+  const visC = visibleItems();
+  t('visibleItems C only', visC.length === 2 && visC.every(x => x.path.indexOf('C:') === 0));
+  /* 恢复后续测试现场 */
+  ST.items = [it({ action: 'clean', size: 10 * GB, path: 'C:\\\\a' }),
+              it({ action: 'migrate', size: 5 * GB, path: 'C:\\\\b' }),
+              it({ state: 'locked', size: 3 * GB, path: 'C:\\\\c' }),
+              it({ action: 'keep', size: 2 * GB, path: 'C:\\\\d' }),
+              it({ state: 'migrated', size: 0, path: 'C:\\\\e' }),
+              it({ action: 'review', reportOnly: true, size: 20 * GB, path: 'C:\\\\docs' })];
+
   /* visibleItems：过滤 + 搜索 + 排序 */
   Data.filter = 'all'; Data.q = ''; Data.sort = 'size'; Data.dir = -1;
   t('vis all',     visibleItems().length === 6);

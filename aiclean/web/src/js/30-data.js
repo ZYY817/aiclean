@@ -37,7 +37,7 @@ const deepMatch = (it, f) => f === 'deep' ? /^deep-/.test(it.ruleId || '') : isD
 
 function visibleItems() {
   const q = Data.q.trim().toLowerCase();
-  const pool = Data.filter === 'all' ? ST.items.concat(ST.bigfiles) : Data.filter === 'big' ? ST.bigfiles : ST.items;
+  const pool = Data.filter === 'all' ? drvItems().concat(drvBig()) : Data.filter === 'big' ? drvBig() : drvItems();
   let a = pool.filter(it => (Data.filter === 'all' || deepMatch(it, Data.filter)) &&
     (!q || (it.app + ' ' + it.path + ' ' + (it.note || '')).toLowerCase().includes(q)));
   a.sort(Data.sort === 'app' ? (x, y) => Data.dir * x.app.localeCompare(y.app, 'zh') || y.size - x.size : (x, y) => Data.dir * (x.size - y.size));
@@ -64,21 +64,21 @@ function drawData() {
   /* 已不存在的勾选项清掉 */
   const alive = new Set(ST.items.concat(ST.bigfiles).filter(selectable).map(x => x.path));
   [...Data.sel].forEach(p => alive.has(p) || Data.sel.delete(p));
-  const bigN = ST.bigfiles.length;
+  const bigN = drvBig().length;
   $('#d-sub').textContent = ST.phase === 'scanning' ? '正在扫描…' : ST.phase === 'error' ? '扫描没有完成' :
     `扫描到 ${s.count} 项可处理数据` + (s.k.moved.n ? `，另有 ${s.k.moved.n} 项已迁移` : '') + (s.k.stat.n ? `，${s.k.stat.n} 项仅统计占用` : '') + (bigN ? `，大文件猎手找到 ${bigN} 个超大文件` : '');
-  $('#d-big').innerHTML = ST.phase === 'ready' ? `${fmt(s.ai)}<small>已识别的 C 盘占用</small>` : '';
+  $('#d-big').innerHTML = ST.phase === 'ready' ? `${fmt(s.ai)}<small>已识别的 ${esc(ST.selDrive || 'C')} 盘占用</small>` : '';
   const chips = [['all', '全部', s.listAll], ['clean', KINDS.clean.name, s.k.clean.n], ['mig', KINDS.mig.name, s.k.mig.n], ['rev', KINDS.rev.name, s.k.rev.n], ['stat', KINDS.stat.name, s.k.stat.n], ['lock', KINDS.lock.name, s.k.lock.n]];
   if (bigN) chips.push(['big', KINDS.big.name, bigN]);
   if (s.k.moved.n) chips.push(['moved', KINDS.moved.name, s.k.moved.n]);
   /* 深扫子类 chips：有深扫产物时按类型细分（几百项混在一起没法看） */
   const deepN = {};
   let deepTotal = 0;
-  ST.items.forEach(x => { if (/^deep-/.test(x.ruleId || '')) { deepN[x.ruleId] = (deepN[x.ruleId] || 0) + 1; deepTotal++; } });
+  drvItems().forEach(x => { if (/^deep-/.test(x.ruleId || '')) { deepN[x.ruleId] = (deepN[x.ruleId] || 0) + 1; deepTotal++; } });
   if (deepTotal) chips.push(['deep', '深度扫描', deepTotal], ...Object.keys(DEEP_SUB).filter(k => deepN[k]).map(k => [k, DEEP_SUB[k], deepN[k]]));
   if (!chips.some(c => c[0] === Data.filter)) Data.filter = 'all';
   const q = $('#d-q'), hadFocus = q && document.activeElement === q;
-  const dupG = new Set(); ST.bigfiles.forEach(x => x.dupGroup && dupG.add(x.dupGroup));
+  const dupG = new Set(); drvBig().forEach(x => x.dupGroup && dupG.add(x.dupGroup));
   $('#d-bar').innerHTML = chips.map(c => `<button class="fchip ${Data.filter === c[0] ? 'on' : ''}" data-f="${c[0]}">${c[0] === 'all' || c[0] === 'moved' ? '' : `<span class="sq cell c-${c[0]}"></span>`}${c[1]}<small class="n">${c[2]}</small></button>`).join('') +
     `<span class="sp"></span><button class="btn sm" data-a="deep">深度扫描</button><button class="btn sm" data-a="dup">重复文件</button><button class="btn sm" data-a="findbig">${bigN ? '重新查找大文件' : '查找大文件'}</button><button class="btn sm" data-a="usage">占用排行</button>${Data.filter === 'big' && dupG.size ? `<button class="btn sm" data-a="dedupe">智能去重：每组留最新</button>` : ''}<input class="search" id="d-q" placeholder="搜索应用或路径" spellcheck="false" value="${esc(Data.q)}">`;
   if (hadFocus) { const n = $('#d-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
@@ -125,7 +125,7 @@ function drawRows() {
   const max = Math.max(...list.map(x => x.size), 1);
   const ar = Data.sort === 'size' ? (Data.dir < 0 ? ' ↓' : ' ↑') : '', an = Data.sort === 'app' ? (Data.dir < 0 ? ' ↓' : ' ↑') : '';
   const pickable = list.filter(selectable), allOn = pickable.length > 0 && pickable.every(x => Data.sel.has(x.path));
-  let h = `<div class="thead"><button class="ck ${allOn ? 'on' : ''}" data-a="all" ${pickable.length ? '' : 'disabled'} aria-label="全选">${CHECK}</button><span></span><span class="srt" data-a="sort-app">应用${an}</span><span>说明</span><span>最近修改</span><span class="srt" data-a="sort-size" style="text-align:right">大小${ar}</span><span></span></div>`;
+  let h = `<div class="thead"><button class="ck ${allOn ? 'on' : ''}" data-a="all" ${pickable.length ? '' : 'disabled'} aria-label="全选">${CHECK}</button><span></span><span class="srt" data-a="sort-app">应用${an}</span><span class="h-note">说明</span><span class="h-mod">最近修改</span><span class="srt" data-a="sort-size" style="text-align:right">大小${ar}</span><span></span></div>`;
   if (Data.filter === 'all' && Data.sort === 'size') {
     ['clean', 'mig', 'rev', 'stat', 'big', 'lock', 'moved'].forEach(k => {
       const g = list.filter(x => kindOf(x) === k); if (!g.length) return;

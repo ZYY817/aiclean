@@ -27,7 +27,13 @@ function kindOf(it) {
   return 'rev';
 }
 const sum = (arr, f) => arr.reduce((a, x) => a + (f ? f(x) : x), 0);
-const byKind = k => ST.items.filter(it => kindOf(it) === k);
+/* 当前选中盘的条目视图：注册表项等无盘符路径归 C。
+   主页格子/汇总/数据页全部走这一层过滤——选哪个盘看哪个盘，互不混在一起。 */
+const driveOfPath = p => (p && p.length > 1 && p[1] === ':') ? p[0].toUpperCase() : 'C';
+const onDrive = (it, L) => driveOfPath(it.path) === (L || ST.selDrive || 'C');
+const drvItems = () => ST.items.filter(it => onDrive(it));
+const drvBig = () => ST.bigfiles.filter(it => onDrive(it));
+const byKind = k => drvItems().filter(it => kindOf(it) === k);
 
 /* 首页要用的全部数字 */
 function summary() {
@@ -37,11 +43,12 @@ function summary() {
   ['clean', 'mig', 'rev', 'stat', 'lock', 'moved'].forEach(k => { const a = byKind(k); s.k[k] = { n: a.length, size: sum(a, x => x.size) }; });
   // 已迁移项自身 size=0（源位置只剩链接），体积按迁移账本记账
   s.k.moved.size = sum(byKind('moved'), x => (ST.migs && ST.migs[x.path] && ST.migs[x.path].size) || 0);
-  s.k.quar = { n: ST.quar.length, size: sum(ST.quar, q => q.size) };
+  const dq = ST.quar.filter(q => driveOfPath(q.origPath || q.path || '') === (ST.selDrive || 'C'));
+  s.k.quar = { n: dq.length, size: sum(dq, q => q.size) };
   s.ai = s.k.clean.size + s.k.mig.size + s.k.rev.size + s.k.stat.size + s.k.lock.size;
   s.count = s.k.clean.n + s.k.mig.n + s.k.rev.n + s.k.lock.n;
   /* 数据页「全部」里的总条数（含已迁移/仅统计/大文件）——导航徽标也用同一口径 */
-  s.listAll = s.count + s.k.moved.n + s.k.stat.n + ST.bigfiles.length;
+  s.listAll = s.count + s.k.moved.n + s.k.stat.n + drvBig().length;
   return s;
 }
 
@@ -87,7 +94,7 @@ function buildRuns() {
     }
   };
   /* 清理残留（上次没删干净的）排在可清理前面 */
-  appRuns('quar', ST.quar.map(q => ({ app: q.app || baseName(q.origPath), size: q.size })), kn.quar);
+  appRuns('quar', ST.quar.filter(q => driveOfPath(q.origPath || q.path || '') === (ST.selDrive || 'C')).map(q => ({ app: q.app || baseName(q.origPath), size: q.size })), kn.quar);
   ['clean', 'mig', 'rev', 'stat', 'lock'].forEach(k => appRuns(k, byKind(k), kn[k]));
   if (freeN) runs.push({ kind: 'free', label: KINDS.free.name, sizeTxt: fmt(s.free), n: freeN });
   return { runs, unit, cells: sum(runs, r => r.n) };
@@ -106,7 +113,7 @@ async function loadState() {
     ST.drives = r.drives; ST.version = r.version || '';
     ST.elevated = !!r.elevated;
     ST.pinnedMissing = r.pinnedMissing || ''; // 指向盘未连接 → 顶部提示
-    ST.c = r.drives.find(d => d.letter === 'C') || r.drives[0] || null;
+    ST.c = r.drives.find(d => d.letter === (ST.selDrive || 'C')) || r.drives.find(d => d.letter === 'C') || r.drives[0] || null;
   }
   return r;
 }
@@ -133,6 +140,16 @@ window.__aicProg = (name, p) => {
 window.__aicAutoDone = () => {
   if (!ST.op && ST.phase !== 'scanning') { refreshLight().then(() => { RENDER[ST.page] && RENDER[ST.page](); }); toast('计划任务已自动清理一次'); }
 };
+/* 切换查看的盘：不重扫描（条目已在内存），只换视角重渲染 */
+async function switchDrive(letter) {
+  if (!letter || letter === (ST.selDrive || 'C')) return;
+  ST.selDrive = letter;
+  Data.sel.clear();          // 勾选是路径级的，跨盘留着没意义且易误操作
+  Data.filter = 'all';
+  await loadState();
+  refreshChrome(); RENDER[ST.page] && RENDER[ST.page]();
+}
+
 /* 完整扫描。后端异步执行，窗口全程不卡；进度经 __aicProg 实时回来 */
 async function doScan() {
   if (ST.phase === 'scanning') return;
@@ -166,9 +183,18 @@ function refreshChrome() {
   $('#nc-data').textContent = ST.phase === 'ready' && s.listAll ? s.listAll : '';
   const b = $('#nc-quar'); b.textContent = ST.quar.length; b.classList.toggle('show', ST.quar.length > 0);
   $('#nav-quar').style.display = ST.quar.length || ST.page === 'quar' ? '' : 'none';   // 没有残留时不显示这个入口
-  const t = targetDrives()[0], chip = $('#chip-drive');
-  chip.classList.toggle('show', !!t);
-  if (t) chip.innerHTML = `<i></i>${esc(t.letter)} 盘 <span class="n" id="chip-free">${gb1(t.free)}</span> GB 可用`;
+  /* 盘符页签：每个固定盘一格，字母 + 可用 GB；点击切换整站视角（主页格子/数据/汇总都跟着走） */
+  const tabs = $('#drive-tabs');
+  if (tabs) {
+    const fixed = ST.drives.filter(d => d.fixed !== false);
+    const cur = ST.selDrive || 'C';
+    if (!fixed.some(d => d.letter === cur) && fixed.length) ST.selDrive = fixed[0].letter;
+    const html = fixed.map(d => `<button class="dtab${d.letter === (ST.selDrive || 'C') ? ' on' : ''}" data-drive="${esc(d.letter)}" role="tab" aria-selected="${d.letter === (ST.selDrive || 'C')}" title="${esc(d.letter)} 盘 · ${d.fs || '本地磁盘'} · ${gb1(d.free)} GB 可用"><b>${esc(d.letter)}</b><span class="n">${gb1(d.free)}</span></button>`).join('');
+    if (tabs.innerHTML !== html) {
+      tabs.innerHTML = html;
+      $$('.dtab', tabs).forEach(b => b.onclick = () => switchDrive(b.dataset.drive));
+    }
+  }
   const rs = $('#btn-rescan');
   rs.classList.toggle('busy', ST.phase === 'scanning'); rs.classList.toggle('stale', ST.stale && ST.phase !== 'scanning');
   renderTicker();

@@ -193,7 +193,7 @@ input{font:inherit;color:inherit}
 .btn[disabled]{opacity:.35;pointer-events:none}
 
 /* ---------- 数据表 ---------- */
-.thead,.tr{display:grid;grid-template-columns:34px 22px minmax(150px,1.1fr) minmax(120px,1.6fr) 92px 150px 96px;align-items:center;gap:0 10px}
+.thead,.tr{display:grid;grid-template-columns:30px 18px minmax(90px,1.1fr) minmax(80px,1.6fr) 78px 120px 80px;align-items:center;gap:0 8px}
 .thead{height:34px;font-size:12.5px;color:var(--ink2);border-bottom:1px solid var(--hair)}
 .thead .srt{cursor:pointer}
 .thead .srt:hover{color:var(--ink)}
@@ -220,6 +220,19 @@ input{font:inherit;color:inherit}
 .tr .size .mini i{display:block;height:100%;background:var(--ink2);border-radius:2px;transform-origin:left;animation:grow .6s var(--ease) both}
 @keyframes grow{from{transform:scaleX(0)}}
 .tr .act{justify-self:end;padding-right:6px}
+
+/* 窄窗口降级：先丢「最近修改」，再压「说明」——保证大小/操作永远不被裁 */
+@media (max-width:920px){
+  .thead,.tr{grid-template-columns:30px 18px minmax(90px,1.2fr) minmax(60px,1.4fr) 0 100px 72px}
+  .thead .h-mod,.tr .mod{display:none}
+}
+@media (max-width:700px){
+  .thead,.tr{grid-template-columns:30px 18px minmax(80px,1fr) 0 0 92px 64px}
+  .thead .h-note,.tr .note,.thead .h-mod,.tr .mod{display:none}
+}
+/* 展开详情左 padding 收窄，窄屏不浪费 */
+@media (max-width:920px){.det{padding-left:40px}}
+
 .det{display:grid;grid-template-columns:1fr auto;gap:8px 24px;padding:4px 16px 16px 66px;border-bottom:1px solid var(--hair);background:var(--hover);font-size:13px;animation:pagein .25s var(--ease)}
 .det dl{display:grid;grid-template-columns:72px 1fr;gap:6px 12px;min-width:0}
 .det dt{color:var(--ink3)}
@@ -326,3 +339,13 @@ html.calm .c-scan{opacity:.6}
 .wb:hover{background:var(--hover);color:var(--ink)}
 .wb-x:hover{background:#C4372F;color:#fff}
 .top[data-drag]{-webkit-user-select:none;user-select:none}
+
+
+/* ---------- 盘符页签：顶栏的磁盘切换 ---------- */
+#drive-tabs{display:flex;gap:4px;align-items:center}
+.dtab{display:flex;align-items:baseline;gap:5px;padding:5px 9px;border:1px solid var(--hair);border-radius:6px;background:none;font:600 12.5px var(--mono);color:var(--ink2);transition:background .15s,border-color .15s,color .15s}
+.dtab span{font-size:11px;color:var(--ink3);font-weight:400}
+.dtab:hover{background:var(--hover)}
+.dtab.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.dtab.on span{color:var(--bg);opacity:.65}
+@media (max-width:760px){.dtab span{display:none}}

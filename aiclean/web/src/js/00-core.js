@@ -22,7 +22,7 @@ const calm = () => document.documentElement.classList.contains('calm') || matchM
 
 /* ---------- 全局状态 ---------- */
 const ST = {
-  version: '', drives: [], c: null,      // 磁盘
+  version: '', drives: [], c: null, selDrive: 'C',  // 磁盘：selDrive=当前查看的盘
   items: [], rulesPath: '',              // 扫描结果
   quar: [], logs: [],                    // 清理残留 / 日志
   phase: 'boot',                         // boot | scanning | ready | error
