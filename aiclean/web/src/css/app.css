@@ -48,7 +48,7 @@ input{font:inherit;color:inherit}
 .lg i:nth-child(2){background:var(--acc)}
 .lg i:nth-child(3){background:transparent;box-shadow:0 0 0 1.5px var(--ink) inset}
 .nav{display:flex;gap:4px;font-size:14.5px}
-.nav a{color:var(--ink2);display:flex;gap:8px;align-items:center;padding:8px 16px;border-radius:6px;cursor:pointer;transition:background .2s,color .2s}
+.nav a{color:var(--ink2);display:flex;gap:8px;align-items:center;padding:8px 16px;white-space:nowrap;flex:none;border-radius:6px;cursor:pointer;transition:background .2s,color .2s}
 .nav a:hover{background:var(--hover)}
 .nav a.on{background:var(--ink);color:var(--bg);font-weight:600}
 .nav .count{font-size:12px;opacity:.65}
@@ -193,7 +193,14 @@ input{font:inherit;color:inherit}
 .btn[disabled]{opacity:.35;pointer-events:none}
 
 /* ---------- 数据表 ---------- */
-.thead,.tr{display:grid;grid-template-columns:30px 18px minmax(90px,1.1fr) minmax(80px,1.6fr) 78px 120px 80px;align-items:center;gap:0 8px}
+.thead,.tr{display:grid;grid-template-columns:30px 18px minmax(90px,1.1fr) minmax(80px,1.6fr) 78px 110px 150px;align-items:center;gap:0 8px}
+.thead>*:nth-child(1),.tr>*:nth-child(1){grid-column:1}
+.thead>*:nth-child(2),.tr>*:nth-child(2){grid-column:2}
+.thead>*:nth-child(3),.tr>*:nth-child(3){grid-column:3}
+.thead>*:nth-child(4),.tr>*:nth-child(4){grid-column:4}
+.thead>*:nth-child(5),.tr>*:nth-child(5){grid-column:5}
+.thead>*:nth-child(6),.tr>*:nth-child(6){grid-column:6}
+.thead>*:nth-child(7),.tr>*:nth-child(7){grid-column:7}
 .thead{height:34px;font-size:12.5px;color:var(--ink2);border-bottom:1px solid var(--hair)}
 .thead .srt{cursor:pointer}
 .thead .srt:hover{color:var(--ink)}
@@ -215,19 +222,19 @@ input{font:inherit;color:inherit}
 .tr .app small{display:block;font:400 12px var(--mono);color:var(--ink3);overflow:hidden;text-overflow:ellipsis}
 .tr .note{font-size:13px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tr .mod{font-size:12.5px;color:var(--ink2)}
-.tr .size{text-align:right;font:600 14px var(--sans)}
+.tr .size{text-align:right;font:600 14px var(--sans);white-space:nowrap}
 .tr .size .mini{display:block;height:3px;border-radius:2px;background:var(--hair);margin-top:5px;overflow:hidden}
 .tr .size .mini i{display:block;height:100%;background:var(--ink2);border-radius:2px;transform-origin:left;animation:grow .6s var(--ease) both}
 @keyframes grow{from{transform:scaleX(0)}}
-.tr .act{justify-self:end;padding-right:6px}
+.tr .act{display:flex;gap:5px;justify-content:flex-end;align-items:center;padding-right:6px}
 
 /* 窄窗口降级：先丢「最近修改」，再压「说明」——保证大小/操作永远不被裁 */
 @media (max-width:920px){
-  .thead,.tr{grid-template-columns:30px 18px minmax(90px,1.2fr) minmax(60px,1.4fr) 0 100px 72px}
+  .thead,.tr{grid-template-columns:30px 18px minmax(90px,1.2fr) minmax(60px,1.4fr) 0 96px 132px}
   .thead .h-mod,.tr .mod{display:none}
 }
 @media (max-width:700px){
-  .thead,.tr{grid-template-columns:30px 18px minmax(80px,1fr) 0 0 92px 64px}
+  .thead,.tr{grid-template-columns:30px 18px minmax(80px,1fr) 0 0 84px 118px}
   .thead .h-note,.tr .note,.thead .h-mod,.tr .mod{display:none}
 }
 /* 展开详情左 padding 收窄，窄屏不浪费 */
@@ -342,10 +349,15 @@ html.calm .c-scan{opacity:.6}
 
 
 /* ---------- 盘符页签：顶栏的磁盘切换 ---------- */
-#drive-tabs{display:flex;gap:4px;align-items:center}
-.dtab{display:flex;align-items:baseline;gap:5px;padding:5px 9px;border:1px solid var(--hair);border-radius:6px;background:none;font:600 12.5px var(--mono);color:var(--ink2);transition:background .15s,border-color .15s,color .15s}
+#drive-tabs{display:flex;gap:4px;align-items:center;flex-wrap:nowrap;overflow:hidden}
+.dtab{display:flex;align-items:baseline;gap:5px;padding:5px 9px;white-space:nowrap;flex:none;border:1px solid var(--hair);border-radius:6px;background:none;font:600 12.5px var(--mono);color:var(--ink2);transition:background .15s,border-color .15s,color .15s}
 .dtab span{font-size:11px;color:var(--ink3);font-weight:400}
 .dtab:hover{background:var(--hover)}
 .dtab.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .dtab.on span{color:var(--bg);opacity:.65}
+@media (max-width:920px){
+  .top{padding:0 12px}
+  .logo span:last-child{display:none}
+  .nav a{padding:8px 10px;font-size:13.5px}
+}
 @media (max-width:760px){.dtab span{display:none}}
