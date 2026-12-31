@@ -190,9 +190,41 @@ func Cancelled() bool { return cancelFlag.Load() != 0 }
 
 var errScanCancel = errors.New("scan cancelled")
 
+// expandPerDrive perDrive 规则按固定盘克隆：路径盘符替换为各盘，ruleID 带盘符后缀。
+// 非 perDrive 规则原样返回。无盘符路径（%APPDATA% 类）配置错误时按原样放行。
+func expandPerDrive(rules []model.Rule) []model.Rule {
+	var out []model.Rule
+	var letters []string
+	probbed := false
+	for _, r := range rules {
+		if !r.PerDrive {
+			out = append(out, r)
+			continue
+		}
+		if !probbed {
+			letters = FixedDrives()
+			probbed = true
+		}
+		for _, l := range letters {
+			rc := r
+			p := r.Path
+			if len(p) >= 2 && p[1] == ':' {
+				p = l + p[1:]
+			} else {
+				p = l + `:\` + strings.TrimLeft(p, `\`)
+			}
+			rc.Path = p
+			rc.ID = r.ID + "-" + strings.ToLower(l)
+			out = append(out, rc)
+		}
+	}
+	return out
+}
+
 // Scan 执行真实扫描：展开规则路径 → 存在性检查 → 进程检查 → 统计。
 // scannedRoots 去重：父路径已扫过的子规则路径跳过（防重复计数）。
 func Scan(rules []model.Rule) []model.ScanItem {
+	rules = expandPerDrive(rules)
 	procs := runningProcs()
 	type cand struct {
 		r    model.Rule
@@ -266,6 +298,18 @@ func Scan(rules []model.Rule) []model.ScanItem {
 				it.State, it.StatusTxt = "migrated", "已迁移"
 				if info, err := junction.Read(abs); err == nil {
 					it.MovedTo = info.TargetWin
+					// 断裂检测：目标被删（工具清缓存/手动清理）后 junction 成死链，
+					// 应用写入全部失败。真机案例：go clean -cache 删空目标致 Go 构建全崩。
+					if info.TargetWin != "" {
+						if _, err := os.Stat(info.TargetWin); err != nil {
+							it.State, it.StatusTxt = "active", "迁移断裂"
+							it.Risk, it.RiskTxt = "review", "待确认"
+							it.Action = "none" // 断裂项禁止删除/迁移批量操作，只能人工处理
+							it.CanMigrate = false
+							it.Note += "（迁移目标不存在：若目标盘只是掉线，接回后恢复；若确认已丢失，「迁回」会因无数据被拒，需手动删链接重建空目录）"
+							it.MovedTo = info.TargetWin + " [不存在]"
+						}
+					}
 				}
 				items = append(items, it)
 				continue
@@ -424,6 +468,17 @@ func Scan(rules []model.Rule) []model.ScanItem {
 			items[i].Note += "（已扣除单列子项）"
 		}
 	}
+	// ---------- Steam 多库动态发现：静态规则只覆盖默认安装位置 ----------
+	// 注册表 + libraryfolders.vdf + 各盘探测找到的库，按库内固定结构产出清理项；
+	// seen 已含静态规则展开路径，默认位置的库自然去重。
+	if !Cancelled() {
+		for _, it := range steamItemsFn(seen, procs) {
+			if Cancelled() {
+				break
+			}
+			items = append(items, it)
+		}
+	}
 	// 大的在前
 	sort.Slice(items, func(i, j int) bool { return items[i].Size > items[j].Size })
 	return items
@@ -431,6 +486,7 @@ func Scan(rules []model.Rule) []model.ScanItem {
 
 // RuleRoots 展开全部规则路径（不统计大小），供深度扫描排除规则子树
 func RuleRoots(rules []model.Rule) map[string]bool {
+	rules = expandPerDrive(rules)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		if r.RegKey != "" {

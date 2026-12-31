@@ -35,6 +35,9 @@ func findItem(items []model.ScanItem, path string) *model.ScanItem {
 	return nil
 }
 
+
+func init() { steamItemsFn = func(map[string]bool, map[string]bool) []model.ScanItem { return nil } }
+
 func TestExpandEnv(t *testing.T) {
 	t.Setenv("AICLEAN_TEST_ENV", `C:\foo\bar`)
 	got := expandEnv(`%AICLEAN_TEST_ENV%\sub\x`)

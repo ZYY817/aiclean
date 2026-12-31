@@ -28,6 +28,8 @@ const (
 	deepMaxArc   = 200 // 冗余压缩包
 	deepMaxFrag  = 60  // 碎片缓存目录
 	deepMaxAged  = 150 // 陈旧工作区
+	deepMaxDmp   = 60  // 崩溃转储目录
+	deepMaxBak   = 100 // 游戏轮换备份日志（按目录聚合）
 
 	installerMinSize = int64(5) << 20   // ≥5MB 才算安装包
 	installerMinAge  = 30 * 24 * time.Hour // ≥30 天未动
@@ -167,6 +169,12 @@ func DeepScan(exclude map[string]bool, roots []string) []model.ScanItem {
 	}
 	direct := map[string]dstat{}
 	frag := map[string]map[string]int{}
+	type lstat struct {
+		n     int
+		bytes int64
+		last  time.Time
+	}
+	dmpstat := map[string]lstat{} // 各目录直属 .dmp/.mdmp 统计
 	type arcCand struct {
 		p, dir, stem, alt string
 		fi                fs.FileInfo
@@ -236,6 +244,25 @@ func DeepScan(exclude map[string]bool, roots []string) []model.ScanItem {
 					frag[dp] = m
 				}
 				m[ext[1:]]++
+			}
+			// 崩溃转储统计：.dmp/.mdmp 按目录聚合（真机样本：Razer 1.2GB、hga_backup 12GB）
+			if ext == ".dmp" || ext == ".mdmp" {
+				ls := dmpstat[dp]
+				ls.n++
+				ls.bytes += sz
+				if mt.After(ls.last) {
+					ls.last = mt
+				}
+				dmpstat[dp] = ls
+			}
+			// 游戏轮换备份日志：<Game>\Saved\Logs\*backup*.log（UE/Unity 通用结构。
+			// 真机样本：PioneerGame-backup 单文件 2.4GB）。按单文件产出——
+			// 绝不能按目录聚合（目录里还有当前活跃日志，整删会误伤）。
+			if ext == ".log" && strings.Contains(name, "backup") &&
+				strings.EqualFold(filepath.Base(dp), "logs") &&
+				strings.EqualFold(filepath.Base(filepath.Dir(dp)), "saved") &&
+				len(out) < deepMaxJunk+deepMaxLnk+deepMaxInst+deepMaxBak {
+				out = append(out, deepItem(p, fi, "游戏轮换备份日志（当前日志不带 backup，不受影响）", "deep-backuplog"))
 			}
 			if sz >= arcMinSize && arcExts[ext] {
 				base := strings.TrimSuffix(name, ext)
@@ -373,6 +400,32 @@ func DeepScan(exclude map[string]bool, roots []string) []model.ScanItem {
 			fmt.Sprintf("陈旧工作区（%d 天未动，疑似测试残留）", int(now.Sub(mt).Hours()/24)), "deep-ageddir"))
 		n++
 	}
+
+	// 崩溃转储目录：直属 .dmp/.mdmp 体积占比高且总量大 = 转储堆积。
+	// 待确认级：开发机可能正在调试（真机 hga_backup 12GB 就是活跃调试产物），不自动勾。
+	n = 0
+	for dp, ls := range dmpstat {
+		if n >= deepMaxDmp {
+			break
+		}
+		dc := direct[dp]
+		if ls.bytes < 200<<20 || dc.bytes == 0 || float64(ls.bytes)/float64(dc.bytes) < 0.5 {
+			continue
+		}
+		if inScope(normPath(dp), scope) {
+			continue // AppData 内散落的 .dmp 归 deep-junk 单文件规则管
+		}
+		out = append(out, model.ScanItem{
+			RuleID: "deep-crashdump", App: "深度扫描", Dir: shortDir(dp), Path: dp,
+			Size: ls.bytes, Files: int64(ls.n), LastMod: ls.last.Format("2006-01-02"),
+			Note:       fmt.Sprintf("崩溃转储目录（%d 个转储文件）——调试用不上就可删", ls.n),
+			Risk:       "review", RiskTxt: "待确认",
+			Action:     "none", StatusTxt: "需确认", State: "active",
+			Category:   "deep", Heuristic: true,
+		})
+		n++
+	}
+
 	return out
 }
 

@@ -56,6 +56,7 @@ type Rule struct {
 	ScanHeuristics   bool     `json:"scanHeuristics"` // 按名字模式发现子目录（cache/logs→可清，data/session→待确认）
 	MatchFile        string   `json:"matchFile"`      // 命中的目录里必须存在该文件才生效（支持 glob，如 *.vhdx）
 	NoMigrate        bool     `json:"noMigrate"`      // 即使 reportOnly/migrate 也禁止 junction 迁移
+	PerDrive         bool     `json:"perDrive"`        // 路径盘符按固定盘逐个展开（如各盘回收站）
 	RegKey           string   `json:"regKey"`         // 注册表键路径 HKCU\... / HKLM\...（与 path 二选一）
 	RegMode          string   `json:"regMode"`        // orphan-uninstall|missing-target|missing-target-name|missing-subkey|clear-values
 	Note             string   `json:"note"`
