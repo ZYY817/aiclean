@@ -135,7 +135,7 @@ RENDER.home = function () {
   else if (note && note.type === 'purged') say([`已释放 ${hl(note.size)}。`, freeLine, note.bad ? `<span class="g">另有 ${note.bad} 项没有成功，可以关闭相关应用后再试。</span>` : s.k.mig.n ? `<span class="g">还有 ${fmt(s.k.mig.size)} 用户数据可以<a data-go="data" data-arg="mig">迁到其他盘</a>。</span>` : '']);
   else if (mode === 'clean') say([freeLine, `已识别 ${num(s.ai)} 占用数据，`, `其中 ${hl(s.k.clean.size)} 是缓存，可以放心清走。`,
     `<span class="g">${s.k.mig.n ? `另有 ${fmt(s.k.mig.size)} 用户数据建议<a data-go="data" data-arg="mig">迁到其他盘</a>。` : '删除后，应用会在需要时自动重建这些缓存。'}</span>`]);
-  else if (mode === 'purge') say([freeLine, `有 ${hl(s.k.quar.size)} 上次没删干净，`, `它们现在还占着 ${ST.selDrive || 'C'} 盘。`, '<span class="g">关闭相关应用后，按住下面的按钮再删一次。</span>']);
+  else if (mode === 'purge') say([freeLine, `有 ${hl(s.k.quar.size)} 上次没删干净，`, `它们现在还占着 ${ST.selDrive ? ST.selDrive + ' 盘' : '你的盘'}。`, '<span class="g">关闭相关应用后，按住下面的按钮再删一次。</span>']);
   else if (s.count > 0) say([freeLine, `已识别 ${num(s.ai)} 占用数据，`, '没有可以直接清理的缓存了。',
     `<span class="g">${s.k.mig.n ? `还有 ${fmt(s.k.mig.size)} 用户数据可以<a data-go="data" data-arg="mig">迁到其他盘</a>。` : '剩下的需要你逐项确认，或关闭正在运行的程序后再扫描。'}</span>`]);
   else say([freeLine, '没有发现可以管理的数据。', '<span class="g">安装新应用或系统产生新数据后，可以再来扫描一次。</span>']);

@@ -5,7 +5,7 @@ const KINDS = {
   rev:   { name: '待确认', desc: '需要你看一眼' },
   stat:  { name: '仅统计', desc: '只汇总占用，本身不可操作' },
   lock:  { name: '正在使用', desc: '关掉程序后可处理' },
-  quar:  { name: '清理残留', desc: '上次没删干净，还占着 C 盘' },
+  quar:  { name: '清理残留', desc: '上次没删干净，还占着盘' },
   big:   { name: '大文件', desc: '单个就占 300MB+ 的散落文件' },
   moved: { name: '已迁移', desc: '已搬到其他盘' },
   sys:   { name: '系统和其他文件', desc: '' },
@@ -30,7 +30,7 @@ const sum = (arr, f) => arr.reduce((a, x) => a + (f ? f(x) : x), 0);
 /* 当前选中盘的条目视图：注册表项等无盘符路径归 C。
    主页格子/汇总/数据页全部走这一层过滤——选哪个盘看哪个盘，互不混在一起。 */
 const driveOfPath = p => (p && p.length > 1 && p[1] === ':') ? p[0].toUpperCase() : 'C';
-const onDrive = (it, L) => driveOfPath(it.path) === (L || ST.selDrive || 'C');
+const onDrive = (it, L) => { const d = L !== undefined ? L : (ST.selDrive || ''); return d === '' || driveOfPath(it.path) === d; };
 const drvItems = () => ST.items.filter(it => onDrive(it));
 const drvBig = () => ST.bigfiles.filter(it => onDrive(it));
 const byKind = k => drvItems().filter(it => kindOf(it) === k);
@@ -43,7 +43,7 @@ function summary() {
   ['clean', 'mig', 'rev', 'stat', 'lock', 'moved'].forEach(k => { const a = byKind(k); s.k[k] = { n: a.length, size: sum(a, x => x.size) }; });
   // 已迁移项自身 size=0（源位置只剩链接），体积按迁移账本记账
   s.k.moved.size = sum(byKind('moved'), x => (ST.migs && ST.migs[x.path] && ST.migs[x.path].size) || 0);
-  const dq = ST.quar.filter(q => driveOfPath(q.origPath || q.path || '') === (ST.selDrive || 'C'));
+  const dq = ST.quar.filter(q => onDrive({ path: q.origPath || q.path || '' }));
   s.k.quar = { n: dq.length, size: sum(dq, q => q.size) };
   s.ai = s.k.clean.size + s.k.mig.size + s.k.rev.size + s.k.stat.size + s.k.lock.size;
   s.count = s.k.clean.n + s.k.mig.n + s.k.rev.n + s.k.lock.n;
@@ -94,7 +94,7 @@ function buildRuns() {
     }
   };
   /* 清理残留（上次没删干净的）排在可清理前面 */
-  appRuns('quar', ST.quar.filter(q => driveOfPath(q.origPath || q.path || '') === (ST.selDrive || 'C')).map(q => ({ app: q.app || baseName(q.origPath), size: q.size })), kn.quar);
+  appRuns('quar', ST.quar.filter(q => onDrive({ path: q.origPath || q.path || '' })).map(q => ({ app: q.app || baseName(q.origPath), size: q.size })), kn.quar);
   ['clean', 'mig', 'rev', 'stat', 'lock'].forEach(k => appRuns(k, byKind(k), kn[k]));
   if (freeN) runs.push({ kind: 'free', label: KINDS.free.name, sizeTxt: fmt(s.free), n: freeN });
   return { runs, unit, cells: sum(runs, r => r.n) };
@@ -113,7 +113,7 @@ async function loadState() {
     ST.drives = r.drives; ST.version = r.version || '';
     ST.elevated = !!r.elevated;
     ST.pinnedMissing = r.pinnedMissing || ''; // 指向盘未连接 → 顶部提示
-    ST.c = r.drives.find(d => d.letter === (ST.selDrive || 'C')) || r.drives.find(d => d.letter === 'C') || r.drives[0] || null;
+    ST.c = r.drives.find(d => d.letter === (ST.selDrive || 'C')) || r.drives.find(d => d.letter === 'C') || r.drives[0] || null;   // C 盘用量条始终以系统盘计，与视角无关
   }
   return r;
 }
@@ -142,7 +142,7 @@ window.__aicAutoDone = () => {
 };
 /* 切换查看的盘：不重扫描（条目已在内存），只换视角重渲染 */
 async function switchDrive(letter) {
-  if (!letter || letter === (ST.selDrive || 'C')) return;
+  if (letter === null || letter === undefined || letter === (ST.selDrive || '')) return;
   ST.selDrive = letter;
   Data.sel.clear();          // 勾选是路径级的，跨盘留着没意义且易误操作
   Data.filter = 'all';
@@ -187,9 +187,12 @@ function refreshChrome() {
   const tabs = $('#drive-tabs');
   if (tabs) {
     const fixed = ST.drives.filter(d => d.fixed !== false);
-    const cur = ST.selDrive || 'C';
-    if (!fixed.some(d => d.letter === cur) && fixed.length) ST.selDrive = fixed[0].letter;
-    const html = fixed.map(d => `<button class="dtab${d.letter === (ST.selDrive || 'C') ? ' on' : ''}" data-drive="${esc(d.letter)}" role="tab" aria-selected="${d.letter === (ST.selDrive || 'C')}" title="${esc(d.letter)} 盘 · ${d.fs || '本地磁盘'} · ${gb1(d.free)} GB 可用"><b>${esc(d.letter)}</b><span class="n">${gb1(d.free)}</span></button>`).join('');
+    const cur = ST.selDrive || '';
+    if (cur && !fixed.some(d => d.letter === cur)) ST.selDrive = '';
+    const now = ST.selDrive || '';
+    const allFree = fixed.reduce((a, d) => a + (d.free || 0), 0);
+    const allTab = `<button class="dtab${now === '' ? ' on' : ''}" data-drive="" role="tab" aria-selected="${now === ''}" title="全部盘 · 共 ${gb1(allFree)} GB 可用"><b>全部</b><span class="n">${gb1(allFree)}</span></button>`;
+    const html = allTab + fixed.map(d => `<button class="dtab${d.letter === now ? ' on' : ''}" data-drive="${esc(d.letter)}" role="tab" aria-selected="${d.letter === now}" title="${esc(d.letter)} 盘 · ${d.fs || '本地磁盘'} · ${gb1(d.free)} GB 可用"><b>${esc(d.letter)}</b><span class="n">${gb1(d.free)}</span></button>`).join('');
     if (tabs.innerHTML !== html) {
       tabs.innerHTML = html;
       $$('.dtab', tabs).forEach(b => b.onclick = () => switchDrive(b.dataset.drive));

@@ -67,7 +67,7 @@ function drawData() {
   const bigN = drvBig().length;
   $('#d-sub').textContent = ST.phase === 'scanning' ? '正在扫描…' : ST.phase === 'error' ? '扫描没有完成' :
     `扫描到 ${s.count} 项可处理数据` + (s.k.moved.n ? `，另有 ${s.k.moved.n} 项已迁移` : '') + (s.k.stat.n ? `，${s.k.stat.n} 项仅统计占用` : '') + (bigN ? `，大文件猎手找到 ${bigN} 个超大文件` : '');
-  $('#d-big').innerHTML = ST.phase === 'ready' ? `${fmt(s.ai)}<small>已识别的 ${esc(ST.selDrive || 'C')} 盘占用</small>` : '';
+  $('#d-big').innerHTML = ST.phase === 'ready' ? `${fmt(s.ai)}<small>已识别的${ST.selDrive ? ' ' + esc(ST.selDrive) + ' 盘' : '全盘'}占用</small>` : '';
   const chips = [['all', '全部', s.listAll], ['clean', KINDS.clean.name, s.k.clean.n], ['mig', KINDS.mig.name, s.k.mig.n], ['rev', KINDS.rev.name, s.k.rev.n], ['stat', KINDS.stat.name, s.k.stat.n], ['lock', KINDS.lock.name, s.k.lock.n]];
   if (bigN) chips.push(['big', KINDS.big.name, bigN]);
   if (s.k.moved.n) chips.push(['moved', KINDS.moved.name, s.k.moved.n]);
@@ -94,7 +94,7 @@ function rowHTML(it, max) {
   let h = `<div class="tr ${open ? 'open' : ''}" data-p="${esc(it.path)}">
     <button class="ck ${on ? 'on' : ''}" data-a="ck" ${selectable(it) ? '' : 'disabled'} aria-label="选择">${CHECK}</button>
     <span class="sq cell c-${k === 'moved' ? 'free' : k}"></span>
-    <span class="app">${esc(it.app)}<small>${esc(it.dir || baseName(it.path))}</small></span>
+    <span class="app">${esc(it.app)}<small>${(ST.selDrive ? '' : driveOfPath(it.path) + ' · ') + esc(it.dir || baseName(it.path))}</small></span>
     <span class="note">${it.dupGroup ? `<b style="color:var(--warn)">重复组#${it.dupGroup}${it.dup ? '' : '·建议保留'}</b> · ` : it.dup ? `<b style="color:var(--warn)">可能重复</b> · ` : ''}${esc(it.note || (it.big ? '大文件猎手找到的单个超大文件' : ''))}</span>
     <span class="mod n">${esc(it.lastMod || '–')}</span>
     <span class="size n">${k === 'moved' ? (mv && mv.size ? fmt(mv.size) + '<small style="font-weight:400">→' + (it.movedTo && it.movedTo[0] || '?') + '盘</small>' : it.movedTo ? `<small style="font-weight:400">已迁到 ${esc(it.movedTo[0])} 盘</small>` : '–') : fmt(it.size)}<span class="mini"><i style="width:${max ? Math.max(1.5, it.size / max * 100) : 0}%"></i></span></span>

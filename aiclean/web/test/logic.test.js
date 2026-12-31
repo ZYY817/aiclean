@@ -130,6 +130,14 @@ const tests = `
   ST.selDrive = 'C';
   const visC = visibleItems();
   t('visibleItems C only', visC.length === 2 && visC.every(x => x.path.indexOf('C:') === 0));
+  /* 全部盘默认视角：selDrive 空串 = 不过滤 */
+  ST.selDrive = '';
+  const sall = summary();
+  t('all-view counts C+D', sall.k.clean.n === 2 && sall.k.clean.size === 17 * GB);
+  const visAll = visibleItems();
+  t('visibleItems all-view', visAll.length === 3);
+  ST.selDrive = 'C';
+
   /* 恢复后续测试现场 */
   ST.items = [it({ action: 'clean', size: 10 * GB, path: 'C:\\\\a' }),
               it({ action: 'migrate', size: 5 * GB, path: 'C:\\\\b' }),
