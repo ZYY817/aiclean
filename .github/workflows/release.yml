@@ -66,7 +66,10 @@ jobs:
           Get-Content out/checksums.txt
       - name: Rename asset lowercase
         shell: pwsh
-        run: Copy-Item out/AIClean.exe out/aiclean.exe -Force
+        # Windows 文件系统大小写不敏感：Copy 视为同文件报错；两步 rename 绕开
+        run: |
+          Rename-Item out/AIClean.exe aiclean.tmp
+          Rename-Item out/aiclean.tmp aiclean.exe
       - name: Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
