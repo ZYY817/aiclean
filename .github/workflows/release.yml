@@ -1,4 +1,5 @@
 # 推 tag v* 自动：测试 → 构建 → 发 Release（含 SHA256 校验文件，供自动更新验证）
+# 注意：项目在 aiclean/ 子目录，仓库根是上级
 name: release
 
 on:
@@ -7,6 +8,10 @@ on:
 
 permissions:
   contents: write
+
+defaults:
+  run:
+    working-directory: aiclean
 
 jobs:
   test:
@@ -17,6 +22,7 @@ jobs:
         with:
           go-version: '1.27.0'
           cache: true
+          cache-dependency-path: aiclean/go.sum
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -34,6 +40,7 @@ jobs:
         with:
           go-version: '1.27.0'
           cache: true
+          cache-dependency-path: aiclean/go.sum
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
