@@ -26,6 +26,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Pack frontend (web/index.html is a build artifact, required by go:embed)
+        run: go run pack.go
       - name: Go tests
         run: go test ./...
       - name: Frontend logic tests
