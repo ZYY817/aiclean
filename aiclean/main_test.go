@@ -1120,6 +1120,10 @@ func TestGuardMigOKJunctionAncestor(t *testing.T) {
 }
 
 func TestDriveLettersArg(t *testing.T) {
+	// 与机器无关：stub 盘符存在性（CI 只有 C/D）
+	defer func(orig func(string) bool) { driveExists = orig }(driveExists)
+	driveExists = func(l string) bool { return l == "C" || l == "D" || l == "E" }
+
 	if got := driveLettersArg(nil); got != nil {
 		t.Fatal("无参应为 nil")
 	}
@@ -1129,12 +1133,10 @@ func TestDriveLettersArg(t *testing.T) {
 			t.Fatalf("盘符解析错: %v", got)
 		}
 	}
-	// 不存在的盘符被过滤
-	got2 := driveLettersArg([]any{map[string]any{"drives": []any{"Q", "Z", "X"}}})
-	for _, d := range got2 {
-		if _, err := os.Stat(d + `:\`); err != nil {
-			t.Fatalf("不存在盘符未过滤: %v", got2)
-		}
+	// 不存在的盘符被过滤（Q/Z/X 不在 stub 集合里）
+	got2 := driveLettersArg([]any{map[string]any{"drives": []any{"Q", "Z", "X", "C"}}})
+	if len(got2) != 1 || got2[0] != "C" {
+		t.Fatalf("不存在盘符未过滤: %v", got2)
 	}
 }
 

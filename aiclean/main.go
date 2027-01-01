@@ -425,13 +425,19 @@ func driveLettersArg(a []any) []string {
 		if len(s) != 1 || s[0] < 'C' || s[0] > 'Z' || seen[s] {
 			continue
 		}
-		if _, err := os.Stat(s + `:\`); err != nil {
+		if !driveExists(s) {
 			continue
 		}
 		seen[s] = true
 		out = append(out, s)
 	}
 	return out
+}
+
+// driveExists 盘符存在性检查（测试可注入——CI 机器没有 E 盘）
+var driveExists = func(letter string) bool {
+	_, err := os.Stat(letter + `:\`)
+	return err == nil
 }
 
 // hunterRoots 各盘遍历根：C 用给定的 cRoots（用户域），其他盘用盘根；drives 为空回退 cRoots
