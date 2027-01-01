@@ -47,6 +47,9 @@ func regOpsMk(t *testing.T, sub string) registry.Key {
 func regTestStore(t *testing.T) *Store {
 	t.Helper()
 	s, err := NewStoreAt(filepath.Join(t.TempDir(), "store"))
+	if err == nil {
+		s.volQuarBase = t.TempDir()
+	}
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
@@ -79,7 +82,10 @@ func TestRegValueBackupDeleteRestore(t *testing.T) {
 	}
 	k.Close()
 	// 备份文件齐：backup.json + backup.reg + meta
-	dir := filepath.Join(s.quarDir(), meta.ID)
+	dir := s.findQuar(meta.ID)
+	if dir == "" {
+		t.Fatal("quarantined reg item not locatable")
+	}
 	for _, f := range []string{"backup.json", "backup.reg", ".aiclean.meta.json"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Fatalf("missing %s: %v", f, err)
@@ -232,7 +238,11 @@ func TestRegExportFormat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("del: %v", err)
 	}
-	b, err := os.ReadFile(filepath.Join(s.quarDir(), meta.ID, "backup.reg"))
+	qd := s.findQuar(meta.ID)
+	if qd == "" {
+		t.Fatal("quarantined reg item not locatable")
+	}
+	b, err := os.ReadFile(filepath.Join(qd, "backup.reg"))
 	if err != nil {
 		t.Fatalf("read reg: %v", err)
 	}
@@ -247,7 +257,7 @@ func TestRegExportFormat(t *testing.T) {
 		t.Fatalf("missing values:\n%s", txt)
 	}
 	// backup.json 里类型齐全
-	jb, _ := os.ReadFile(filepath.Join(s.quarDir(), meta.ID, "backup.json"))
+	jb, _ := os.ReadFile(filepath.Join(qd, "backup.json"))
 	var bk regBackup
 	if err := json.Unmarshal(jb, &bk); err != nil || bk.Keys == nil || len(bk.Keys.Values) != 3 {
 		t.Fatalf("backup.json malformed: %v", err)

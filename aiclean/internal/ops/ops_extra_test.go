@@ -69,7 +69,11 @@ func TestRetainExpiry(t *testing.T) {
 		t.Fatalf("quarantine: %v", err)
 	}
 	// 手工把隔离日期改成 40 天前 → List 应自动清理
-	mpath := filepath.Join(s.quarDir(), m.ID, ".aiclean.meta.json")
+	qd := s.findQuar(m.ID)
+	if qd == "" {
+		t.Fatal("quarantined item not locatable")
+	}
+	mpath := filepath.Join(qd, ".aiclean.meta.json")
 	b, _ := os.ReadFile(mpath)
 	var meta map[string]any
 	if err := json.Unmarshal(b, &meta); err != nil {
@@ -81,7 +85,7 @@ func TestRetainExpiry(t *testing.T) {
 	if l := s.List(); len(l) != 0 {
 		t.Fatalf("expired item not purged: %d left", len(l))
 	}
-	if _, err := os.Stat(filepath.Join(s.quarDir(), m.ID)); !os.IsNotExist(err) {
+	if s.findQuar(m.ID) != "" {
 		t.Fatal("expired dir still on disk")
 	}
 }
@@ -234,7 +238,11 @@ func TestPurgeExpiredDirect(t *testing.T) {
 		t.Skipf("quarantine: %v", err)
 	}
 	// 把 QuarAt 改到 100 天前
-	mp := filepath.Join(s.quarDir(), m.ID, ".aiclean.meta.json")
+	qd2 := s.findQuar(m.ID)
+	if qd2 == "" {
+		t.Fatal("quarantined item not locatable")
+	}
+	mp := filepath.Join(qd2, ".aiclean.meta.json")
 	b, _ := os.ReadFile(mp)
 	var mm Meta
 	json.Unmarshal(b, &mm)
@@ -242,7 +250,7 @@ func TestPurgeExpiredDirect(t *testing.T) {
 	mb, _ := json.Marshal(mm)
 	os.WriteFile(mp, mb, 0o644)
 	s.PurgeExpired()
-	if _, err := os.Lstat(filepath.Join(s.quarDir(), m.ID)); !os.IsNotExist(err) {
+	if s.findQuar(m.ID) != "" {
 		t.Fatal("expired quarantine entry should be deleted by PurgeExpired")
 	}
 }

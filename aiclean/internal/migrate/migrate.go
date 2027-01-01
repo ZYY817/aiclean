@@ -291,9 +291,34 @@ func copyFile(src, dst string, buf []byte) error {
 	if err := out.Close(); err != nil {
 		return err
 	}
-	si, _ := in.Stat()
-	os.Chtimes(dst, si.ModTime(), si.ModTime())
+	copyAttrs(src, dst)
 	return nil
+}
+
+// copyAttrs 保留 mtime 与只读/隐藏等文件属性（.git/objects 之类只读文件迁移后语义不变）。
+// 全部 best-effort：属性失败不该毁掉一次内容复制。
+func copyAttrs(src, dst string) {
+	si, err := os.Stat(src)
+	if err != nil {
+		return
+	}
+	os.Chtimes(dst, si.ModTime(), si.ModTime())
+	sp, err1 := syscall.UTF16PtrFromString(src)
+	dp, err2 := syscall.UTF16PtrFromString(dst)
+	if err1 != nil || err2 != nil {
+		return
+	}
+	attrs, err := syscall.GetFileAttributes(sp)
+	if err != nil {
+		return
+	}
+	// 只搬安全属性位：只读/隐藏/系统/归档。reparse/加密/压缩等状态位不可直接设。
+	const safe = 0x1 | 0x2 | 0x4 | 0x20 // READONLY|HIDDEN|SYSTEM|ARCHIVE
+	cur, err := syscall.GetFileAttributes(dp)
+	if err != nil {
+		return
+	}
+	syscall.SetFileAttributes(dp, (cur&^safe)|(attrs&safe))
 }
 
 // dirManifest 逐文件清单：相对路径 → [大小, mtime]。copyFile 会保留 mtime，

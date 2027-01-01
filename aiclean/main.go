@@ -461,7 +461,7 @@ func driveSkipDirs(drives []string) []string {
 	var out []string
 	for _, d := range drives {
 		r := d + `:\`
-		out = append(out, r+`System Volume Information`, r+`$RECYCLE.BIN`, r+`Recovery`, r+`AIClean-Moved`, r+`found.000`)
+		out = append(out, r+`System Volume Information`, r+`$RECYCLE.BIN`, r+`Recovery`, r+`AIClean-Moved`, r+`found.000`, r+`$AIClean.QAR`)
 	}
 	return out
 }
@@ -3131,7 +3131,10 @@ func uninstallRun(a ...any) (any, error) {
 		os.RemoveAll(bak)
 	}
 	if serr == nil {
-		os.RemoveAll(filepath.Join(s.Root, "quarantine")) // 残留区清空
+		os.RemoveAll(filepath.Join(s.Root, "quarantine")) // 残留区清空（中央）
+		for _, vq := range ops.VolQuarDirs() {
+			os.RemoveAll(vq) // 各卷的卷级隔离区一并清空
+		}
 		s.LogApp("system", "AIClean", "彻底移除", 0, true, "计划任务/自启/残留已删，数据目录随后清空")
 		// webview 目录被本进程占用：退出后由延迟 cmd 删；父目录空了顺手删
 		delayedRmDir(filepath.Join(s.Root, "webview"), s.Root)

@@ -21,7 +21,10 @@ const fileAttrReparse = 0x400
 // 桥接 handler 跑在不同 goroutine，账本/偏好/日志的 read-modify-write 必须串行。
 type Store struct {
 	Root string // %LOCALAPPDATA%\AIClean
-	mu   sync.Mutex
+	// volQuarBase 测试重定向：非空时卷级隔离目录落到 <base>/<卷符>-qar 而非真实盘根。
+	// 生产永远为空——卷级隔离的语义就是"跟着数据所在的盘走"。
+	volQuarBase string
+	mu          sync.Mutex
 }
 
 func NewStore() (*Store, error) {
@@ -59,6 +62,111 @@ type Meta struct {
 }
 
 func (s *Store) quarDir() string { return filepath.Join(s.Root, "quarantine") }
+
+// volQuarName 各卷根下的隔离目录名（仿 $RECYCLE.BIN 惯例，扫描器按名跳过）
+const volQuarName = `$AIClean.QAR`
+
+// volQuarDir 源路径所在卷的隔离目录，如 D:\$AIClean.QAR
+func volQuarDir(src string) string {
+	vol := filepath.VolumeName(src)
+	if vol == "" || strings.HasPrefix(vol, `\`) {
+		return ""
+	}
+	return vol + `\` + volQuarName
+}
+
+// volQuarFor 本 store 视角下 src 的卷级隔离目录：测试重定向优先，否则生产语义
+func (s *Store) volQuarFor(src string) string {
+	v := volQuarDir(src)
+	if v == "" {
+		return ""
+	}
+	if s.volQuarBase != "" {
+		vol := strings.ToUpper(strings.TrimSuffix(filepath.VolumeName(src), ":"))
+		if vol == "" {
+			return ""
+		}
+		return filepath.Join(s.volQuarBase, vol+"-qar")
+	}
+	return v
+}
+
+// quarRoots 所有候选隔离根：中央（store 内）+ 各存在卷的卷级目录。
+// 恢复/清理/列表都要跨根查找——盘被拔了对应的项自然消失，无害。
+func (s *Store) quarRoots() []string {
+	roots := []string{s.quarDir()}
+	for c := 'C'; c <= 'Z'; c++ {
+		r := string(c) + `:\`
+		if st, err := os.Stat(r); err == nil && st.IsDir() {
+			vq := s.volQuarFor(r)
+			if vq != "" && vq != s.quarDir() {
+				roots = append(roots, vq)
+			}
+		}
+	}
+	return roots
+}
+
+// VolQuarDirs 返回所有存在卷上的卷级隔离目录（无论是否真有内容）。
+// 卸载清空残留时需要这个全集——中央目录之外，各盘可能还散着卷级隔离区。
+func VolQuarDirs() []string {
+	var out []string
+	for c := 'C'; c <= 'Z'; c++ {
+		r := string(c) + `:\`
+		if st, err := os.Stat(r); err == nil && st.IsDir() {
+			out = append(out, r+volQuarName)
+		}
+	}
+	return out
+}
+
+// findQuar 跨根定位隔离项目录；找不到返回空串
+func (s *Store) findQuar(id string) string {
+	if id == "" {
+		return ""
+	}
+	for _, r := range s.quarRoots() {
+		p := filepath.Join(r, id)
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+// validQuarID 隔离 id 合法性：我们生成的格式是 qar_时间戳_随机，
+// 但 id 来自前端必须按敌意输入处理——任何含分隔符/../空的都拒。
+func validQuarID(id string) bool {
+	if id == "" || id == "." || id == ".." {
+		return false
+	}
+	return !strings.ContainsAny(id, `/\`)
+}
+
+// hideDirBestEffort 给卷级隔离目录加隐藏属性（不污染用户的盘根视图）
+func hideDirBestEffort(p string) {
+	p16, err := syscall.UTF16PtrFromString(p)
+	if err != nil {
+		return
+	}
+	attrs, err := syscall.GetFileAttributes(p16)
+	if err != nil {
+		return
+	}
+	syscall.SetFileAttributes(p16, attrs|0x2) // FILE_ATTRIBUTE_HIDDEN
+}
+
+// quarRootFor 为 src 选隔离根：优先源卷根目录（同卷 rename 秒移、零空间放大）；
+// 卷根不可建（C:\ 要管理员/公司策略机）回退中央隔离区。
+func (s *Store) quarRootFor(src string) string {
+	if vq := s.volQuarFor(src); vq != "" {
+		if err := os.MkdirAll(vq, 0o755); err == nil {
+			hideDirBestEffort(vq)
+			return vq
+		}
+	}
+	return s.quarDir()
+}
 func (s *Store) logPath() string { return filepath.Join(s.Root, "logs", "ops.jsonl") }
 
 // Log 追加审计记录
@@ -194,10 +302,8 @@ func (s *Store) Quarantine(src, app, note string, retainDays int) (*Meta, error)
 	}
 	id := fmt.Sprintf("qar_%s_%06d_%s", time.Now().Format("20060102_150405"), time.Now().Nanosecond()/1000,
 		strings.NewReplacer(`\`, "_", `/`, "_", `:`, "", " ", "_").Replace(filepath.Base(src)))
-	dst := filepath.Join(s.quarDir(), id)
-	if err := os.MkdirAll(s.quarDir(), 0o755); err != nil {
-		return nil, err
-	}
+	root := s.quarRootFor(src)
+	dst := filepath.Join(root, id)
 	size, files := dirStat(src)
 	err = os.Rename(src, dst) // 同卷原子移动
 	if err != nil {
@@ -279,9 +385,34 @@ func copyFile(src, dst string) error {
 	if err = out.Close(); err != nil {
 		return err
 	}
-	si, _ := in.Stat()
-	os.Chtimes(dst, si.ModTime(), si.ModTime())
+	copyAttrs(src, dst)
 	return nil
+}
+
+// copyAttrs 保留 mtime 与只读/隐藏等文件属性（.git/objects 之类只读文件迁移后语义不变）。
+// 全部 best-effort：属性失败不该毁掉一次内容复制。
+func copyAttrs(src, dst string) {
+	si, err := os.Stat(src)
+	if err != nil {
+		return
+	}
+	os.Chtimes(dst, si.ModTime(), si.ModTime())
+	sp, err1 := syscall.UTF16PtrFromString(src)
+	dp, err2 := syscall.UTF16PtrFromString(dst)
+	if err1 != nil || err2 != nil {
+		return
+	}
+	attrs, err := syscall.GetFileAttributes(sp)
+	if err != nil {
+		return
+	}
+	// 只搬安全属性位：只读/隐藏/系统/归档。reparse/加密/压缩等状态位不可直接设。
+	const safe = 0x1 | 0x2 | 0x4 | 0x20 // READONLY|HIDDEN|SYSTEM|ARCHIVE
+	cur, err := syscall.GetFileAttributes(dp)
+	if err != nil {
+		return
+	}
+	syscall.SetFileAttributes(dp, (cur&^safe)|(attrs&safe))
 }
 
 // PurgeExpired 永久删除超过保留期的隔离项。启动时与自动清理都应调用——
@@ -294,28 +425,30 @@ func (s *Store) PurgeExpired() {
 
 // purgeExpiredL 已持锁的内部变体
 func (s *Store) purgeExpiredL() {
-	ents, _ := os.ReadDir(s.quarDir())
-	for _, e := range ents {
-		if !e.IsDir() {
-			continue
+	for _, root := range s.quarRoots() {
+		ents, _ := os.ReadDir(root)
+		for _, e := range ents {
+			if !e.IsDir() {
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join(root, e.Name(), ".aiclean.meta.json"))
+			if err != nil {
+				continue
+			}
+			var m Meta
+			if json.Unmarshal(b, &m) != nil {
+				continue
+			}
+			if m.RetainDay <= 0 {
+				continue
+			}
+			t, err := time.Parse("2006-01-02", m.QuarAt)
+			if err != nil || time.Since(t) <= time.Duration(m.RetainDay)*24*time.Hour {
+				continue
+			}
+			os.RemoveAll(filepath.Join(root, e.Name()))
+			s.logAppL("purge", m.App, m.OrigPath, m.Size, true, "超过保留期自动清理")
 		}
-		b, err := os.ReadFile(filepath.Join(s.quarDir(), e.Name(), ".aiclean.meta.json"))
-		if err != nil {
-			continue
-		}
-		var m Meta
-		if json.Unmarshal(b, &m) != nil {
-			continue
-		}
-		if m.RetainDay <= 0 {
-			continue
-		}
-		t, err := time.Parse("2006-01-02", m.QuarAt)
-		if err != nil || time.Since(t) <= time.Duration(m.RetainDay)*24*time.Hour {
-			continue
-		}
-		os.RemoveAll(filepath.Join(s.quarDir(), e.Name()))
-		s.logAppL("purge", m.App, m.OrigPath, m.Size, true, "超过保留期自动清理")
 	}
 }
 
@@ -324,22 +457,26 @@ func (s *Store) List() []Meta {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.purgeExpiredL()
-	ents, _ := os.ReadDir(s.quarDir())
 	var out []Meta
-	for _, e := range ents {
-		if !e.IsDir() {
-			continue
+	seen := map[string]bool{}
+	for _, root := range s.quarRoots() {
+		ents, _ := os.ReadDir(root)
+		for _, e := range ents {
+			if !e.IsDir() || seen[e.Name()] {
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join(root, e.Name(), ".aiclean.meta.json"))
+			if err != nil {
+				continue
+			}
+			var m Meta
+			if json.Unmarshal(b, &m) != nil {
+				continue
+			}
+			m.ID = e.Name()
+			seen[e.Name()] = true
+			out = append(out, m)
 		}
-		b, err := os.ReadFile(filepath.Join(s.quarDir(), e.Name(), ".aiclean.meta.json"))
-		if err != nil {
-			continue
-		}
-		var m Meta
-		if json.Unmarshal(b, &m) != nil {
-			continue
-		}
-		m.ID = e.Name()
-		out = append(out, m)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].QuarAt > out[j].QuarAt })
 	return out
@@ -349,9 +486,12 @@ func (s *Store) List() []Meta {
 func (s *Store) Restore(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	dst := filepath.Join(s.quarDir(), id)
-	if id == "" || dst == s.quarDir() || !strings.HasPrefix(dst, s.quarDir()+string(os.PathSeparator)) {
+	if !validQuarID(id) {
 		return fmt.Errorf("非法路径")
+	}
+	dst := s.findQuar(id)
+	if dst == "" {
+		return fmt.Errorf("隔离项不存在（可能已被清理）: %s", id)
 	}
 	var m Meta
 	b, err := os.ReadFile(filepath.Join(dst, ".aiclean.meta.json"))
@@ -392,10 +532,12 @@ func (s *Store) Restore(id string) error {
 func (s *Store) Purge(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := filepath.Join(s.quarDir(), id)
-	// 空 id / "." 会把 p 归一成隔离区根目录本身——前缀校验挡不住，必须单独拒绝
-	if id == "" || p == s.quarDir() || !strings.HasPrefix(p, s.quarDir()+string(os.PathSeparator)) {
+	if !validQuarID(id) {
 		return fmt.Errorf("非法路径")
+	}
+	p := s.findQuar(id)
+	if p == "" {
+		return fmt.Errorf("隔离项不存在: %s", id)
 	}
 	// 日志记录原始路径和应用名，而不是隔离 id
 	var m Meta

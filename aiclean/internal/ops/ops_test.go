@@ -12,6 +12,7 @@ func past() time.Time { return time.Now().AddDate(0, 0, -60) }
 func tStore(t *testing.T) *Store {
 	t.Helper()
 	s := &Store{Root: t.TempDir()}
+	s.volQuarBase = t.TempDir() // 隔离真实盘根：卷级隔离进测试临时目录
 	for _, d := range []string{"quarantine", "logs"} {
 		if err := os.MkdirAll(filepath.Join(s.Root, d), 0o755); err != nil {
 			t.Fatal(err)
