@@ -22,10 +22,17 @@ RENDER.settings = async function () {
         if (r.ok) { Settings.boot = on; Prefs.set('boot', on); drawSettings(); toast(on ? '已设为开机自启' : '已关闭开机自启'); }
         else toast('设置失败：' + humanErr(r.error));
       }
+      const uc = e.target.closest('[data-updcheck]');
+      if (uc) { Prefs.set('updateAutoCheck', uc.dataset.updcheck === 'on'); drawSettings(); }
       if (e.target.closest('[data-a="rescan"]')) { goPage('home'); doScan(); }
       if (e.target.closest('[data-a="opendir"]')) go('openDataDir');
       if (e.target.closest('[data-a="openlogs"]')) go('openLogsDir');
       if (e.target.closest('[data-a="uninstall"]')) uninstallFlow();
+      if (e.target.closest('[data-a="install"]')) {
+        const r = await go('installSelf');
+        if (r && r.ok) { toast('已安装到系统：开始菜单和「应用和功能」里都能找到'); drawSettings(); }
+        else toast((r && r.error) || '安装失败');
+      }
       if (e.target.closest('[data-a="elev"]')) {
         const r = await go('relaunchElevated');
         if (!r.ok) toast(humanErr(r.error || '提权失败'));
@@ -140,15 +147,33 @@ function drawSettings() {
         `<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><span class="mono sel" style="font-size:12px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(x.v)}">${esc(x.label)}</span><button class="btn sm" data-unr="${x.t}|${esc(x.v)}">恢复</button></div>`).join('')}
       ${Settings.ignN > 6 ? `<small style="display:block;margin-top:4px">…还有 ${Settings.ignN - 6} 条，可点「恢复全部」一起放回。</small>` : ''}
       ${Settings.ignN ? '<div style="margin-top:8px"><button class="btn sm" data-a="unignore">恢复全部</button></div>' : ''}<small>在数据明细里点「不再提示」可以把某项加进忽略名单，之后扫描不再显示。</small></dd></dl>
+    <dl class="srow"><dt>安装到系统</dt><dd><span id="s-inststat">检查中…</span>
+      <div style="margin-top:8px" id="s-instbtn"></div>
+      <small style="margin-top:8px">复制到 %LOCALAPPDATA%\Programs\AIClean，登记开始菜单快捷方式和「应用和功能」卸载入口。免管理员；自动更新会直接更新安装后的本体。</small></dd></dl>
     <h4>权限</h4>
     <dl class="srow"><dt>运行模式</dt><dd>${ST.elevated ? '<b style="color:var(--ok,#1a7f37)">管理员模式</b> — 可以处理系统级目录' : '普通模式 — 系统目录（Windows、ProgramData）无法清理'}
       ${ST.elevated ? '' : '<div style="margin-top:8px"><button class="btn sm" data-a="elev">以管理员身份重新启动</button></div><small style="margin-top:8px">会弹 UAC 确认，确认后本窗口关闭并打开管理员实例。</small>'}</dd></dl>
     <h4>关于</h4>
-    <dl class="srow"><dt>产品</dt><dd><b>AIClean</b> — C 盘空间管理工具<div style="margin-top:8px"><button class="btn sm" data-a="about">关于与作者信息</button></div></dd></dl>
+    <dl class="srow"><dt>产品</dt><dd><b>AIClean</b> — 磁盘空间管理工具<div style="margin-top:8px"><button class="btn sm" data-a="about">关于与作者信息</button></div></dd></dl>
     <dl class="srow"><dt>版本</dt><dd class="n">AIClean ${esc(ST.version || '')}${ST.demo ? '（浏览器演示模式，数据是模拟的）' : ''}</dd></dl>
-    <dl class="srow"><dt>隐私</dt><dd>完全在本机运行，不联网，不上传任何文件或路径。</dd></dl>
+    <dl class="srow"><dt>版本更新</dt><dd><span class="seg"><button class="${Prefs.get('updateAutoCheck', true) ? 'on' : ''}" data-updcheck="on">自动检查</button><button class="${Prefs.get('updateAutoCheck', true) ? '' : 'on'}" data-updcheck="off">关闭</button></span>
+      <small style="margin-top:8px">启动时联网查询 GitHub Release 一次（本软件唯一的网络请求）；关闭后可在「关于」页手动检查。</small></dd></dl>
+    <dl class="srow"><dt>隐私</dt><dd>除更新检查外完全在本机运行，不上传任何文件或路径。</dd></dl>
     <h4>危险操作</h4>
     <dl class="srow"><dt>彻底移除 AIClean</dt><dd>删除计划任务、开机自启、数据目录、日志和清理残留；已迁移的数据和链接会保留。
       <div style="margin-top:8px"><button class="btn sm dang" data-a="uninstall"${ST.pinnedMissing ? ' disabled title="数据目录所在盘未连接，暂不可移除"' : ''}>彻底移除…</button></div>
       <small>${ST.pinnedMissing ? '数据目录所在盘未连接，迁移记录暂时无法检查，请连接后再移除。' : 'AIClean.exe 本体需要你手动删除。此操作不可恢复。'}</small></dd></dl>`;
+  go('installStatus').then(r => {
+    if (!r || !r.ok) return;
+    const st = $('#s-inststat'), bt = $('#s-instbtn');
+    if (!st) return;
+    if (r.runningHere) {
+      st.textContent = '已安装，当前运行的就是系统安装本体';
+    } else if (r.installed) {
+      st.innerHTML = '已安装于 <span class="mono sel" style="font-size:12px">' + esc(r.path) + '</span>（当前运行的是便携副本）';
+    } else {
+      st.textContent = '便携模式——exe 在哪就在哪运行，未写入系统';
+      if (bt) bt.innerHTML = '<button class="btn sm" data-a="install">安装到系统</button>';
+    }
+  }).catch(() => {});
 }

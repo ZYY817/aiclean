@@ -134,6 +134,8 @@ window.__aicProg = (name, p) => {
     const t = $('#h-when'); if (t) t.textContent = `扫描中 ${p.i} / ${p.n}`;
   } else if (name === 'migrate' && typeof window.__aicMigCb === 'function') {
     window.__aicMigCb(p);
+  } else if (name === 'update' && typeof window.__aicUpdProg === 'function') {
+    window.__aicUpdProg(p);
   }
 };
 /* 计划任务→界面代执行完毕：静默刷新状态（界面闲着才动） */

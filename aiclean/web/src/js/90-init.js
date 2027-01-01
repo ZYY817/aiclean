@@ -15,6 +15,11 @@
   goPage(start);
   await doScan();            // 打开即扫描一次；之后只在用户点"重新扫描"时才扫
   if (shouldShowWelcome(Prefs._mem)) await welcomeDlg(false); // 首次启动：了解完再使用
+  if (tokens.includes('uninstall')) setTimeout(() => uninstallFlow(), 600); // 「应用和功能」卸载入口
+  /* 静默检查更新：唯一的联网行为。失败/无网络完全无感；发现新版只 toast 一次 */
+  if (Prefs.get('updateAutoCheck', true) && typeof updateFlow !== 'undefined') {
+    setTimeout(() => { updateFlow.check(false).catch(() => {}); }, 4000);
+  }
   const f0 = tk('f-');       // 调试：#items f-stat → 数据页预设筛选
   if (f0 && typeof drawData === 'function' && (start === 'data' || ALIAS[start] === 'data')) { Data.filter = f0; drawData(); }
 })();

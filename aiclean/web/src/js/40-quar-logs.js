@@ -32,8 +32,8 @@ function drawQuar() {
   [...Quar.sel].forEach(id => { if (!ST.quar.some(q => q.id === id)) Quar.sel.delete(id); });
   const sel = ST.quar.filter(q => Quar.sel.has(q.id)), selN = sel.length, selSz = sum(sel, q => q.size);
   const allOn = n > 0 && selN === n;
-  $('#q-sub').textContent = n ? '这些内容已经移出原位置，但上次没有删干净，还占着 C 盘。可以再删一次，或者放回原处。' : '';
-  $('#q-big').innerHTML = n ? `${fmt(total)}<small>${n} 项，仍在 C 盘上</small>` : '';
+  $('#q-sub').textContent = n ? '这些内容已经移出原位置，但上次没有删干净，还占着磁盘。可以再删一次，或者放回原处。' : '';
+  $('#q-big').innerHTML = n ? `${fmt(total)}<small>${n} 项，仍在磁盘上</small>` : '';
   $('#q-bar').innerHTML = n ?
     `<button class="ck ${allOn ? 'on' : ''}" data-a="all" aria-label="全选" style="margin-left:0">${CHECK}</button>` +
     `<span style="font-size:13.5px;color:var(--ink2)">${selN ? `已选 <b class="n">${selN}</b> 项，共 <b class="n">${fmt(selSz)}</b>` : '通常是因为当时有程序占用。关闭相关应用后再试。'}</span><span class="sp"></span>` +
@@ -62,7 +62,7 @@ async function onQuarClick(e) {
   if (act === 'purge-sel' && Quar.sel.size) {
     const list = ST.quar.filter(x => Quar.sel.has(x.id)), n = list.length, total = sum(list, x => x.size);
     const names = list.slice(0, 6).map(x => `<div class="li wait"><span class="ic"></span><div><b>${esc(x.app || baseName(x.origPath))}</b><small class="mono">${esc(x.origPath)}</small></div><span class="r n">${fmt(x.size)}</span></div>`).join('') + (n > 6 ? `<div class="li wait"><span class="ic"></span><div>还有 ${n - 6} 项</div><span class="r"></span></div>` : '');
-    const ok = await confirmDlg({ title: `永久删除选中的 ${n} 项？`, sub: `将永久删除 ${fmt(total)}，C 盘会腾出相应空间。`, body: '<div class="callout warn">删除后无法恢复。</div>' + `<div class="list">${names}</div>`, okText: '按住，删除选中项', hold: true, danger: true });
+    const ok = await confirmDlg({ title: `永久删除选中的 ${n} 项？`, sub: `将永久删除 ${fmt(total)}，磁盘会腾出相应空间。`, body: '<div class="callout warn">删除后无法恢复。</div>' + `<div class="list">${names}</div>`, okText: '按住，删除选中项', hold: true, danger: true });
     if (!ok) return;
     const bar = $('#q-bar'); bar.innerHTML = '<span id="q-prog" style="font-size:13.5px">正在删除…</span>';
     const res = await purgeItems(list, (i, m) => { const p = $('#q-prog'); if (p) p.textContent = `正在删除 ${i + 1} / ${m}…`; });
@@ -102,7 +102,7 @@ async function onQuarClick(e) {
     res.ok.length ? toast(`已释放 ${fmt(q.size)}`) : infoDlg({ title: '没有删除成功', body: `<div class="callout warn">${esc(humanErr(res.bad[0].error))}</div>` });
   } else if (a.dataset.a === 'purge-all') {
     const total = sum(ST.quar, x => x.size), n = ST.quar.length;
-    const ok = await confirmDlg({ title: `删除全部 ${n} 项残留？`, sub: `将永久删除 ${fmt(total)}，C 盘会腾出相应空间。`, body: '<div class="callout warn">删除后无法恢复。</div>', okText: '按住，全部永久删除', hold: true, danger: true });
+    const ok = await confirmDlg({ title: `删除全部 ${n} 项残留？`, sub: `将永久删除 ${fmt(total)}，磁盘会腾出相应空间。`, body: '<div class="callout warn">删除后无法恢复。</div>', okText: '按住，全部永久删除', hold: true, danger: true });
     if (!ok) return;
     const bar = $('#q-bar'); bar.innerHTML = '<span id="q-prog" style="font-size:13.5px">正在删除…</span>';
     const res = await purgeItems(ST.quar.slice(), (i, m) => { const p = $('#q-prog'); if (p) p.textContent = `正在删除 ${i + 1} / ${m}…`; });

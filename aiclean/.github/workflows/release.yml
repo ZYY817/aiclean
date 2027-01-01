@@ -1,0 +1,70 @@
+# 推 tag v* 自动：测试 → 构建 → 发 Release（含 SHA256 校验文件，供自动更新验证）
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.0'
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Go tests
+        run: go test ./...
+      - name: Frontend logic tests
+        run: node web/test/logic.test.js
+
+  build:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.0'
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install goversioninfo
+        run: go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@latest
+      - name: Version from tag
+        id: ver
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart('v')
+          echo "version=$v" >> $env:GITHUB_OUTPUT
+          Set-Content -Path VERSION -Value $v -NoNewline
+      - name: Build
+        shell: pwsh
+        run: ./build.ps1 -Out "$PWD/out"
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $h = (Get-FileHash out/AIClean.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path out/checksums.txt -Value "$h  aiclean.exe" -NoNewline -Encoding ascii
+          Get-Content out/checksums.txt
+      - name: Rename asset lowercase
+        shell: pwsh
+        run: Copy-Item out/AIClean.exe out/aiclean.exe -Force
+      - name: Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          gh release create "${{ github.ref_name }}" out/aiclean.exe out/checksums.txt out/rules.json `
+            --repo ZYY817/aiclean `
+            --title "AIClean ${{ github.ref_name }}" `
+            --generate-notes `
+            --verify-tag

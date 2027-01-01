@@ -2498,8 +2498,14 @@ func main() {
 	bind(w, "dataDir", dataDir)
 	bind(w, "openLogsDir", openLogsDir)
 	bind(w, "uninstallCheck", uninstallCheck)
+	bind(w, "installStatus", installStatus)
+	bind(w, "installSelf", installSelf)
+	bind(w, "winsxsAnalyze", winsxsAnalyze)
+	bind(w, "winsxsClean", winsxsClean)
 	bind(w, "uninstallRun", uninstallRun)
 	bind(w, "quitApp", quitApp)
+	bind(w, "checkUpdate", checkUpdate)
+	bind(w, "applyUpdate", applyUpdate)
 	bind(w, "cancelScan", cancelScan)
 	bind(w, "autoCleanNow", autoCleanNow)
 	bind(w, "schedSet", schedSet)
@@ -2520,6 +2526,9 @@ func main() {
 	for _, a := range os.Args[1:] {
 		if !strings.HasPrefix(a, "-") {
 			start = a
+		}
+		if a == "--uninstall" {
+			start = "settings,uninstall" // 「应用和功能」入口：直接进卸载流程
 		}
 	}
 	w.Navigate("data:text/html;charset=utf-8," + url.PathEscape(indexHTML) + "#" + start)
@@ -3128,6 +3137,8 @@ func uninstallRun(a ...any) (any, error) {
 			}
 		}
 	}
+	// 自安装痕迹：卸载登记、开始菜单快捷方式、安装目录本体（运行中就延迟删）
+	removeInstallArtifacts()
 	os.Remove(storePointerFile())
 	os.Remove(hwndFile())
 	if fb := filepath.Join(os.Getenv("LOCALAPPDATA"), "AIClean"); fb != "" {

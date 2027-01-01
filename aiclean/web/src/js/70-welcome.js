@@ -6,7 +6,7 @@ function shouldShowWelcome(prefs) { return !(prefs && prefs.welcomeAcked); }
 function welcomeBody() {
   return `
     <div class="set" style="border:0;padding:0">
-      <div class="row"><div class="tx"><b>AIClean 做什么</b><small>扫描 C 盘找出占用空间的缓存和数据 → 清掉能自动重建的缓存 → 把体积大、但不能删的用户数据搬到其他盘。</small></div></div>
+      <div class="row"><div class="tx"><b>AIClean 做什么</b><small>扫描全部磁盘找出占用空间的缓存和数据 → 清掉能自动重建的缓存 → 把体积大、但不能删的用户数据搬到其他盘。</small></div></div>
       <div class="row"><div class="tx"><b>这些操作不可恢复</b><small>直接删除的清理、清空回收站、关闭休眠、删除迁移备份——都是按住确认才会执行，按之前请想清楚。</small></div></div>
       <div class="row"><div class="tx"><b>迁移的原理</b><small>数据搬到 <span class="mono">其他盘:\AIClean-Moved</span>，原位置留一个目录链接，软件照常使用，随时可迁回。请不要手动删除 AIClean-Moved 目录。</small></div></div>
       <div class="row"><div class="tx"><b>自动清理默认关闭</b><small>在设置页开启后，由 Windows 计划任务定时执行，只清理标记为低风险的缓存，不碰用户数据。</small></div></div>

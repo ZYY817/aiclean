@@ -5,7 +5,7 @@ const WHY = {
   mig: '这是你的数据，不建议删除。迁移会把它搬到其他磁盘，并在原位置留一个链接，应用照常使用。',
   rev: '用途不确定，需要你自己判断。清理是永久删除、无法恢复，拿不准就先不要动。',
   lock: '对应的程序正在运行，现在动它可能损坏数据。关闭程序后重新扫描，就可以处理了。',
-  moved: '已经迁到其他磁盘，原位置是一个链接，不再占用 C 盘空间。',
+  moved: '已经迁到其他磁盘，原位置是一个链接，不再占用原盘空间。',
 };
 function copyText(s, label) {
   const done = () => toast(label || '路径已复制');
@@ -80,7 +80,7 @@ function drawData() {
   const q = $('#d-q'), hadFocus = q && document.activeElement === q;
   const dupG = new Set(); drvBig().forEach(x => x.dupGroup && dupG.add(x.dupGroup));
   $('#d-bar').innerHTML = chips.map(c => `<button class="fchip ${Data.filter === c[0] ? 'on' : ''}" data-f="${c[0]}">${c[0] === 'all' || c[0] === 'moved' ? '' : `<span class="sq cell c-${c[0]}"></span>`}${c[1]}<small class="n">${c[2]}</small></button>`).join('') +
-    `<span class="sp"></span><button class="btn sm" data-a="deep">深度扫描</button><button class="btn sm" data-a="dup">重复文件</button><button class="btn sm" data-a="findbig">${bigN ? '重新查找大文件' : '查找大文件'}</button><button class="btn sm" data-a="usage">占用排行</button>${Data.filter === 'big' && dupG.size ? `<button class="btn sm" data-a="dedupe">智能去重：每组留最新</button>` : ''}<input class="search" id="d-q" placeholder="搜索应用或路径" spellcheck="false" value="${esc(Data.q)}">`;
+    `<span class="sp"></span><button class="btn sm" data-a="deep">深度扫描</button><button class="btn sm" data-a="dup">重复文件</button><button class="btn sm" data-a="findbig">${bigN ? '重新查找大文件' : '查找大文件'}</button><button class="btn sm" data-a="usage">占用排行</button><button class="btn sm" data-a="winsxs">系统更新残留</button>${Data.filter === 'big' && dupG.size ? `<button class="btn sm" data-a="dedupe">智能去重：每组留最新</button>` : ''}<input class="search" id="d-q" placeholder="搜索应用或路径" spellcheck="false" value="${esc(Data.q)}">`;
   if (hadFocus) { const n = $('#d-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
   drawRows();
 }
@@ -131,7 +131,7 @@ function drawRows() {
       const g = list.filter(x => kindOf(x) === k); if (!g.length) return;
       const gsz = k === 'moved' ? sum(g, x => (ST.migs && ST.migs[x.path] && ST.migs[x.path].size) || 0) : sum(g, x => x.size);
       const gp = g.filter(selectable), gOn = gp.length > 0 && gp.every(x => Data.sel.has(x.path));
-      h += `<div class="grp"><button class="ck gck ${gOn ? 'on' : ''}" data-a="g" data-k="${k}" ${gp.length ? '' : 'disabled'} aria-label="选择此类">${CHECK}</button>${KINDS[k].name}<small class="n">${g.length} 项 · ${fmt(gsz)}${k === 'moved' ? ' 已迁出 C 盘' : ''} — ${KINDS[k].desc}</small></div>` + g.map(x => rowHTML(x, max)).join('');
+      h += `<div class="grp"><button class="ck gck ${gOn ? 'on' : ''}" data-a="g" data-k="${k}" ${gp.length ? '' : 'disabled'} aria-label="选择此类">${CHECK}</button>${KINDS[k].name}<small class="n">${g.length} 项 · ${fmt(gsz)}${k === 'moved' ? ' 已迁出' : ''} — ${KINDS[k].desc}</small></div>` + g.map(x => rowHTML(x, max)).join('');
     });
   } else h += list.map(x => rowHTML(x, max)).join('');
   box.innerHTML = h + '<div class="pg-foot"></div>';
@@ -206,6 +206,7 @@ async function onDataClick(e) {
     else if (act === 'usage') runDriveUsage();
     else if (act === 'deep') runDeepScan();
     else if (act === 'dup') runDupFiles();
+    else if (act === 'winsxs') winsxsFlow();
     else if (act === 'ig' && it) ignoreFlow(it);
     else if (act === 'elev') {
       const r = await go('relaunchElevated');
@@ -233,7 +234,7 @@ async function quarantineFlow(list) {
   let wantRp = false;
   const ok = await confirmDlg({
     title: `永久删除这 ${list.length} 项？`,
-    sub: `共 ${fmt(total)}。删除后立刻腾出 C 盘空间，但无法恢复。`,
+    sub: `共 ${fmt(total)}。删除后立刻腾出空间，但无法恢复。`,
     body: (risky.length ? `<div class="callout warn">其中 ${risky.length} 项是“待确认”数据，可能是你还在用的东西（比如模型文件、聊天记录）。删除后找不回来，请确认不需要了再继续。</div>` : '<div class="callout">这些都是缓存，应用下次需要时会自动重建。</div>') + `<div class="list">${names}</div>` +
       (ST.elevated ? `<label style="display:flex;gap:8px;align-items:center;margin-top:10px;cursor:pointer"><input type="checkbox" id="qf-rp" ${risky.length ? 'checked' : ''}><span style="font-size:13px">删除前先创建系统还原点（更保险，约半分钟到两分钟）</span></label>` : ''),
     okText: '按住，永久删除', hold: true, danger: risky.length > 0,
@@ -286,7 +287,7 @@ async function pruneFlow(list) {
   else toast(`已清理 ${res.ok.length} 项旧文件，释放 ${fmt(sum(res.ok, x => x._freed || 0))}`);
 }
 
-/* ---------- 迁回：已迁移的目录搬回 C 盘原位（拆 junction、数据回移） ---------- */
+/* ---------- 迁回：已迁移的目录搬回原盘原位（拆 junction、数据回移） ---------- */
 async function rollbackFlow(it) {
   /* 预检空间：备份还在且未改动 → 直接改名不需要空间；
      需要跨盘复制时 C 盘得留出一整份，快满会失败——提前告诉用户 */
@@ -294,11 +295,11 @@ async function rollbackFlow(it) {
   let spaceNote = '';
   if (pre && pre.ok && pre.need > 0) {
     const lack = pre.need > pre.free;
-    spaceNote = `<div class="callout ${lack ? 'danger' : 'warn'}">迁回需要 C 盘 ${fmt(pre.need)} 可用空间，当前可用 ${fmt(pre.free)}。${lack ? '空间不足，请先释放一些再迁回。' : ''}</div>`;
-    if (lack) { await infoDlg({ title: 'C 盘空间不足，暂时无法迁回', sub: `需要 ${fmt(pre.need)}，当前只有 ${fmt(pre.free)} 可用。数据仍在 ${esc(it.movedTo || '目标盘')}，可以稍后再试。` }); return; }
+    spaceNote = `<div class="callout ${lack ? 'danger' : 'warn'}">迁回需要 ${driveOfPath(it.path)} 盘 ${fmt(pre.need)} 可用空间，当前可用 ${fmt(pre.free)}。${lack ? '空间不足，请先释放一些再迁回。' : ''}</div>`;
+    if (lack) { await infoDlg({ title: driveOfPath(it.path) + ' 盘空间不足，暂时无法迁回', sub: `需要 ${fmt(pre.need)}，当前只有 ${fmt(pre.free)} 可用。数据仍在 ${esc(it.movedTo || '目标盘')}，可以稍后再试。` }); return; }
   }
   const ok = await confirmDlg({
-    title: `把 ${it.app} 迁回 C 盘？`,
+    title: `把 ${it.app} 迁回 ${driveOfPath(it.path)} 盘？`,
     sub: `数据会从 ${esc(it.movedTo || '其他磁盘')} 搬回原位置，目录链接移除。`,
     body: spaceNote + `<div class="list"><div class="li wait"><span class="ic"></span><div><b>${esc(it.app)}</b><small class="mono">${esc(it.path)}</small>${it.movedTo ? `<small class="mono">→ ${esc(it.movedTo)}</small>` : ''}</div><span class="r"></span></div></div>`,
     okText: '按住，迁回原位', hold: true,
@@ -414,7 +415,7 @@ async function migrateFlowInner(list) {
   const okN = rows.filter(r => r.todo && r.st === 'ok').length;
   $('#mf-t', d).textContent = okN ? `已迁移 ${okN} 项` : '迁移没有成功';
   $('#mf-s', d).textContent = okN ? '应用现在可以照常打开使用。' : '所有项目都保持原样，没有任何改动。';
-  $('#mf-c', d).innerHTML = baks.length ? `<div class="callout warn"><b>还差一步才腾出 C 盘空间：</b>为了安全，原文件夹的备份还留在 C 盘。请先打开应用确认一切正常，再点「删除备份」真正释放空间（也可以用「迁回」把数据搬回来）。
+  $('#mf-c', d).innerHTML = baks.length ? `<div class="callout warn"><b>还差一步才腾出空间：</b>为了安全，原文件夹的备份还留在原盘。请先打开应用确认一切正常，再点「删除备份」真正释放空间（也可以用「迁回」把数据搬回来）。
     <div class="list">${baks.map(b => `<div class="li wait" data-bak-row="${esc(b)}"><span class="ic"></span><div><small class="mono sel">${esc(b)}</small></div><span class="r"><button class="btn sm" data-copy="${esc(b)}">复制路径</button><button class="btn sm" data-delbak="${esc(b)}">删除备份</button></span></div>`).join('')}</div></div>` : '';
   $('#mf-f', d).innerHTML = '<button class="btn pri" data-x>完成</button>';
   const fin = () => { Dlg.close(); RENDER[ST.page] && RENDER[ST.page](); };
@@ -578,4 +579,65 @@ async function ignoreFlow(it) {
     Data.open = ''; refreshChrome(); RENDER[ST.page] && RENDER[ST.page]();
     toast('已加入忽略名单，之后扫描不再显示');
   } else toast('操作失败：' + humanErr(r && r.error));
+}
+
+/* ---------- 系统更新残留（WinSxS）：分析 → 报告 → DISM 安全清理 ----------
+   唯一受支持的通道是 DISM API，绝不直接碰 WinSxS 文件。需要管理员。 */
+async function winsxsFlow() {
+  if (ST.op) return toast('有操作正在进行，请稍候');
+  if (!ST.elevated) {
+    const go2 = await confirmDlg({
+      title: '需要管理员权限',
+      sub: '系统更新残留（WinSxS 组件存储）在系统保护目录里，分析和清理都必须用系统 DISM 工具，需要管理员身份。',
+      body: '<div class="callout">确认后会弹 UAC，用管理员模式重启 AIClean（当前扫描结果保留）。</div>',
+      okText: '以管理员身份重启', hold: false,
+    });
+    if (!go2) return;
+    const r = await go('relaunchElevated');
+    if (!r.ok) toast(humanErr(r.error || '提权失败'));
+    return;
+  }
+  ST.op = 'winsxs';
+  try {
+    const d = Dlg.open(`<h3>系统更新残留</h3><div class="sub">Windows 每次更新都会保留旧组件副本（WinSxS），几个月能攒下几个 GB。</div>
+      <div class="body" id="wx-body"><div style="padding:20px 0;text-align:center;color:var(--ink2)">正在用 DISM 分析组件存储，约十几秒…</div></div>
+      <div class="foot" id="wx-foot"><button class="btn" data-x>取消</button></div>`,
+      { onEsc: () => { if (ST.op !== 'winsxs-cleaning') { Dlg.close(); } } });
+    $('[data-x]', d).onclick = () => { if (ST.op !== 'winsxs-cleaning') Dlg.close(); };
+    const a = await go('winsxsAnalyze');
+    if (!a || !a.ok) {
+      $('#wx-body', d).innerHTML = '<div class="callout danger">分析失败：' + esc((a && a.error) || '未知错误') + '</div>';
+      return;
+    }
+    const rec = a.backups + a.cache;
+    if (rec < 64 * MB) {
+      $('#wx-body', d).innerHTML = '<div class="callout">组件存储很干净——可清理残留不足 64 MB（备份 ' + fmt(a.backups) + ' + 缓存 ' + fmt(a.cache) + '），没有清理的必要。</div>';
+      return;
+    }
+    $('#wx-body', d).innerHTML =
+      '<dl class="srow"><dt>组件存储实际占用</dt><dd class="n">' + fmt(a.actual) + '</dd></dl>' +
+      '<dl class="srow"><dt>其中可安全清理</dt><dd class="n"><b>' + fmt(rec) + '</b>（被取代的旧组件 ' + fmt(a.backups) + ' + 临时缓存 ' + fmt(a.cache) + '）</dd></dl>' +
+      '<div class="callout">清理由 Windows 自己的 DISM 工具执行——这是微软官方的清理通道，不经过 AIClean 的删除逻辑。过程需要几分钟，期间系统可能略卡。' + (a.recommend ? '<br>Windows 也建议执行此次清理。' : '') + '</div>';
+    $('#wx-foot', d).innerHTML = '<button class="btn" data-x>取消</button><button class="btn pri" data-go>开始清理（需几分钟）</button>';
+    $('[data-x]', d).onclick = () => Dlg.close();
+    $('[data-go]', d).onclick = async () => {
+      ST.op = 'winsxs-cleaning';
+      $('#wx-foot', d).innerHTML = '';
+      $('#wx-body', d).innerHTML = '<div style="padding:20px 0;text-align:center;color:var(--ink2)">DISM 正在清理，一般需要 2–10 分钟，请耐心等…<br><small>不要关闭本窗口</small></div>';
+      const r = await go('winsxsClean');
+      ST.op = 'winsxs';
+      if (r && r.ok) {
+        $('#wx-body', d).innerHTML = '<div class="callout" style="border-color:var(--ok)"><b>清理完成</b>——组件存储从 ' + fmt(r.before) + ' 降到 ' + fmt(r.after) + (r.freed > 0 ? '，释放约 <b>' + fmt(r.freed) + '</b>' : '') + '。</div>';
+        $('#wx-foot', d).innerHTML = '<button class="btn pri" data-x>完成</button>';
+        $('[data-x]', d).onclick = () => { Dlg.close(); doScan(); };
+        toast('系统更新残留清理完成');
+      } else {
+        $('#wx-body', d).innerHTML = '<div class="callout danger">清理失败：' + esc((r && r.error) || '未知错误') + '</div>';
+        $('#wx-foot', d).innerHTML = '<button class="btn" data-x>关闭</button>';
+        $('[data-x]', d).onclick = () => Dlg.close();
+      }
+    };
+  } finally {
+    if (ST.op === 'winsxs') ST.op = '';
+  }
 }
